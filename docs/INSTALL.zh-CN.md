@@ -11,16 +11,18 @@
 ### 1. 检查本机条件
 
 - 确认用户选定的安装目录、项目工作区、负责领域和目标 Lark 项目群；优先从当前工作环境辨认能确认的信息，不要擅自扩大工作区。
-- 检查 Git、Node.js 22+、npm 和本地 Agent 运行环境。缺少依赖时说明并按用户授权安装官方版本。
-- 保留原有工作会话和配置。在独立目录克隆仓库：
+- 检查现有 Git、Node.js 22+、npm 和本地 Agent 运行环境。缺少必要软件时停止并请用户决定是否安装，不自动安装系统级或全局软件。
+- 保留现有工作会话与配置。在用户明确选定的工作区根目录仅创建项目同名目录 `lark-agent-bridge/`，不在业务项目目录内部散落文件，也不修改其他工作区：
   ```sh
-  git clone https://github.com/number5meme/lark-agent-bridge.git
+  cd /path/to/workspace-root
+  git clone https://github.com/number5meme/lark-agent-bridge.git lark-agent-bridge
   cd lark-agent-bridge
-  npm ci --ignore-scripts
+  npm ci --ignore-scripts --cache .state/npm-cache --no-audit --no-fund
   npm test
   npm run init
   ```
 - 如果目录或配置已存在，先检查当前状态，不覆盖凭证、会话或用户改动。安装失败时排查实际错误，不能以复制命令代替安装结果。
+- **安装范围约束**：依赖仅安装到项目的 `node_modules/`；npm 缓存、测试临时文件、日志、会话和独立 Codex 凭证保存在项目内的 `.state/`，配置保存在 `bridge.config.json`。不得执行全局安装、修改 PATH、Shell 配置、系统设置、其他项目或系统启动项。若适配器无法保持自己的持久化文件在此目录，先向用户说明并询问，不自行扩大范围。登录浏览器产生的浏览器数据由浏览器管理。
 
 ### 2. 配置自己的 Lark 应用机器人
 
@@ -64,6 +66,6 @@ node src/cli.mjs status
 
 确认 doctor 能读取群公告、群成员和自身登记，Bridge 确实在线。请用户在测试话题中 @ 机器人，验证它读取的是授权工作区、回复原话题，且没有污染主工作线程。若已有另一位同事的机器人，按 [真实双 Bot 验收表](ACCEPTANCE.md) 验证互相 @、人类介入及恢复。
 
-仅在用户明确需要常驻时配置后台服务或开机启动；默认不修改系统启动项。电脑离线期间未见过的话题可能需要重新 @，不要承诺全量补发。
+默认仅从项目目录运行，不创建后台服务或开机启动项。设置项目目录之外的常驻服务需另行明确授权。电脑离线期间未见过的话题可能需要重新 @，不要承诺全量补发。
 
 最后报告安装路径、所选运行时、Lark 连接状态、离线/实际测试结果及需要用户处理的具体剩余步骤。不输出密钥，不把未验证的功能描述成已完成。

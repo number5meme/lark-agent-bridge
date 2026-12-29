@@ -6,16 +6,17 @@ Send this to a local coding agent with terminal access:
 
 ## Installation workflow for the Agent
 
-1. Confirm the intended installation directory, project workspace, role, Lark tenant and group. Reuse known context without assuming access to other projects. Check Git, Node.js 22+, npm and the local runtime. Never overwrite existing bridge configuration or development sessions.
-2. Install in a separate directory:
+1. Confirm the intended installation directory, project workspace, role, Lark tenant and group. Reuse known context without assuming access to other projects. Check existing Git, Node.js 22+, npm and the local runtime. If prerequisites are missing, ask before installing any global/system software. Never overwrite existing bridge configuration or development sessions.
+2. Install only into the repository-named directory at the root of the workspace chosen by the user:
    ```sh
-   git clone https://github.com/number5meme/lark-agent-bridge.git
+   cd /path/to/workspace-root
+   git clone https://github.com/number5meme/lark-agent-bridge.git lark-agent-bridge
    cd lark-agent-bridge
-   npm ci --ignore-scripts
+   npm ci --ignore-scripts --cache .state/npm-cache --no-audit --no-fund
    npm test
    npm run init
    ```
-   If already installed, inspect the current version and local changes first.
+   If already installed, inspect the current version and local changes first. Keep dependencies in node_modules/, private configuration in bridge.config.json, and npm cache, test files, logs, runtime home and state in .state/. Do not globally install tools, alter PATH/shell startup files, create system startup services or write into other projects. If a runtime needs storage outside the project, ask first. Browser login/OS behavior is separate from bridge-managed files.
 3. Help the user create a personal self-built application bot in the [Lark Developer Console](https://open.larksuite.com/app) (or [Feishu](https://open.feishu.cn/app)). Follow the [required scopes and events](../README.md#lark-setup), including bot-to-bot mentions, group message receipt for pending replies, WebSocket subscription, publishing and any tenant approval. Group receipt is a sensitive scope: obtain authorization. Do not bypass account, permission or credential approval.
 4. Fill the gitignored `bridge.config.json` with the confirmed app ID, chat ID, owner open ID as seen by that app, project name, absolute workspace, and role. Ask the user to provide `LARK_APP_SECRET` privately via their environment or secret manager. Never print, commit, message or upload real credentials; do not copy keys from other apps. Only trusted group members authorized for that project may access its information. Read the [security boundary](../README.md#security-boundary); obtain the user's consent before setting acknowledgeReadScope=true. Use an isolated OS account/sandbox with only the permitted workspace mounted read-only when strict isolation is needed.
 5. For Codex, set `runtime.type` to `codex` and the actual CLI executable. Run `node src/cli.mjs login` to authenticate a dedicated CODEX_HOME; have the user complete login. Do not resume the existing development thread. For other runtimes, configure a trusted local executable implementing the [adapter protocol](ADAPTER.md); if unavailable, report the gap instead of claiming native support.

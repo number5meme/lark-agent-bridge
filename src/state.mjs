@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {confinedPath} from './project-path.mjs';
 export class State {
   constructor(dir,{lock=true}={}) {
     fs.mkdirSync(dir,{recursive:true,mode:0o700});
-    this.file=path.join(dir,'state.json');
-    this.lockPath=path.join(dir,'bridge.lock');
+    this.file=confinedPath(dir,'state.json');
+    this.lockPath=confinedPath(dir,'bridge.lock');
+    this.tmp=confinedPath(dir,'state.json.tmp');
     if(lock) {
       this.lock=fs.openSync(this.lockPath,'wx',0o600);
       fs.writeFileSync(this.lock,String(process.pid));
@@ -18,7 +20,7 @@ export class State {
     } catch(e){this.close();throw e}
   }
   save() {
-    const tmp=this.file+'.tmp';
+    const tmp=confinedPath(path.dirname(this.file),'state.json.tmp');
     const fd=fs.openSync(tmp,'w',0o600);
     try { fs.writeFileSync(fd,JSON.stringify(this.data)); fs.fsyncSync(fd); } finally {fs.closeSync(fd);}
     fs.renameSync(tmp,this.file);

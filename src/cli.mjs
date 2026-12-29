@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {loadConfig} from './config.mjs';
+import {configPath,statePath,confinedPath} from './project-path.mjs';
 import {State} from './state.mjs';
 import {Bridge} from './bridge.mjs';
 import {LarkTransport} from './lark.mjs';
@@ -11,28 +12,29 @@ import {makeRuntime} from './runtime.mjs';
 process.umask(0o077);
 const [cmd='help',file='bridge.config.json']=process.argv.slice(2);
 const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const configFile=path.resolve(file);
+const configFile=()=>configPath(file,root);
 async function main(){
   if(cmd==='init'){
-    fs.copyFileSync(path.join(root,'bridge.config.example.json'),configFile,fs.constants.COPYFILE_EXCL);
-    console.log('Created '+configFile+'; fill settings and set LARK_APP_SECRET in your environment.');
+    const target=configFile();
+    fs.copyFileSync(path.join(root,'bridge.config.example.json'),target,fs.constants.COPYFILE_EXCL);
+    console.log('Created '+target+'; fill settings and set LARK_APP_SECRET in your environment.');
     return;
   }
   if(cmd==='status'){
-    const c=JSON.parse(fs.readFileSync(configFile,'utf8'));
-    const dir=path.resolve(path.dirname(configFile),c.stateDir??'.state');
-    const state=JSON.parse(fs.readFileSync(path.join(dir,'state.json'),'utf8'));
+    const c=JSON.parse(fs.readFileSync(configFile(),'utf8'));
+    const dir=statePath(c.stateDir??'.state',root);
+    const state=JSON.parse(fs.readFileSync(confinedPath(dir,'state.json'),'utf8'));
     console.log(JSON.stringify({topics:Object.values(state.topics).map(t=>({key:t.key,status:t.status,turns:t.turns,handoffs:t.handoffs})),jobs:Object.values(state.jobs).map(({id,status})=>({id,status}))},null,2));
     return;
   }
   if(!['start','doctor','login'].includes(cmd)){console.log('Usage: node src/cli.mjs init|doctor|login|start|status [config.json]');return}
-  const config=loadConfig(configFile);
+  const config=loadConfig(configFile());
   fs.mkdirSync(config.stateDir,{recursive:true,mode:0o700});
   if(cmd==='login'){
     if(config.runtime.type!=='codex')throw Error('Configured runtime does not use Codex login');
     const rt=makeRuntime(config,config.stateDir);
-    const env=Object.fromEntries(['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','TMPDIR'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
-    const p=spawnSync(config.runtime.command,['login'],{stdio:'inherit',env:{...env,CODEX_HOME:rt.home}});
+    const env=Object.fromEntries(['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','SystemRoot','USERPROFILE'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
+    const p=spawnSync(config.runtime.command,['-c','cli_auth_credentials_store="file"','login'],{cwd:root,stdio:'inherit',env:{...env,CODEX_HOME:rt.home,TMPDIR:rt.tmp,TMP:rt.tmp,TEMP:rt.tmp}});
     process.exitCode=p.status??1;return;
   }
   const transport=new LarkTransport(config,process.env.LARK_APP_SECRET);

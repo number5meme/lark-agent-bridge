@@ -1,11 +1,11 @@
 # Adapter v1
 
-The bridge runs a locally chosen, trusted executable (no shell), serializes a JSON request to stdin, and waits for one JSON response on stdout. The bridge chooses the workspace from its local configuration. The command, args and workspace are never chosen by remote messages. Secrets should be provisioned by the adapter itself through an approved mechanism; the bridge intentionally does not copy arbitrary environment variables.
+The bridge runs a locally chosen, trusted executable (no shell), serializes a JSON request to stdin, and waits for one JSON response on stdout. The bridge chooses the workspace from its local configuration. The adapter process runs in its project-local private storage directory with HOME and XDG paths redirected there; use the explicit workspace for authorized read-only project access. Store adapter credentials, logs, sessions and caches only in storageDir. If your runtime cannot honor these boundaries, do not deploy it without separate authorization and an appropriate OS sandbox. The command, args and workspace are never chosen by remote messages. Secrets should be provisioned by the adapter itself through an approved mechanism; the bridge intentionally does not copy arbitrary environment variables.
 
 Input:
 
 ```json
-{"version":1,"sessionId":null,"workspace":"/project","prompt":"Trusted runtime instructions plus explicitly marked untrusted conversation data","readOnly":true}
+{"version":1,"sessionId":null,"workspace":"/project","storageDir":"/workspace-root/lark-agent-bridge/.state/adapter-home","prompt":"Trusted runtime instructions plus explicitly marked untrusted conversation data","readOnly":true}
 ```
 
 Output:

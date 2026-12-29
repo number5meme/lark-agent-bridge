@@ -20,10 +20,13 @@ English: Ask your local agent to install [Lark Agent Bridge](https://github.com/
 
 ## Quick start
 
-Requires Node.js 22+, a trusted project topic group, a self-built Lark application, and an authenticated runtime. Clone this repository, then:
+Requires Node.js 22+, Git, a trusted project topic group, a self-built Lark application, and an authenticated runtime. Choose a workspace root and clone into its own `lark-agent-bridge/` directory. Use existing runtimes; do not install global tools without explicit consent. All bridge-controlled dependencies, npm cache, config, credentials, temporary files and task state remain in this directory.
 
 ```sh
-npm ci --ignore-scripts
+cd /path/to/workspace-root
+git clone https://github.com/number5meme/lark-agent-bridge.git lark-agent-bridge
+cd lark-agent-bridge
+npm ci --ignore-scripts --cache .state/npm-cache --no-audit --no-fund
 npm run init
 # Edit bridge.config.json (gitignored).
 # Set LARK_APP_SECRET in your own environment using your secret manager.
@@ -33,6 +36,18 @@ npm start
 ```
 
 `doctor` connects to Lark and reads the configured groups' announcement/roster; it does not send messages. `node src/cli.mjs status` reports local task state. Stop the bridge with Ctrl-C. Use a dedicated app per teammate; one process can serve several configured chats for that app. If an unclean shutdown leaves `.state/bridge.lock`, confirm the recorded PID is not running before removing only the lock. Do not delete state to fix an uncertain send.
+
+### Local installation layout
+
+```text
+workspace-root/
+  lark-agent-bridge/
+    node_modules/            # local dependencies
+    bridge.config.json       # private local config
+    .state/                  # ignored: npm cache, temporary files, task state, dedicated runtime home
+```
+
+The CLI rejects config paths outside this repository and state directories outside `.state/`, including existing symlink escapes. Codex authenticates using its private file store within the dedicated `.state/codex-home/` directory rather than changing the existing Codex account/store. Do not modify global npm configuration, shell startup files, system directories, or other projects. If an independent runtime needs extra installation or external storage, ask the user before proceeding; the bridge cannot guarantee confinement of an arbitrary third-party executable. Browser login and OS-controlled behavior are separate from bridge-owned files. For strict isolation, use an appropriately restricted OS sandbox.
 
 ### Lark setup
 

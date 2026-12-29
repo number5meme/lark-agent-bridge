@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
+import {projectRoot,confinedPath} from '../src/project-path.mjs';
+const testRoot=confinedPath(projectRoot,'.state/test-tmp');fs.mkdirSync(testRoot,{recursive:true,mode:0o700});
 import path from 'node:path';
 import {Bridge} from '../src/bridge.mjs';
 import {State} from '../src/state.mjs';
@@ -13,7 +14,7 @@ const roster=[{id:'ou_owner',name:'Bob',isBot:false},{id:'ou_alice',name:'Alice'
 const event=(o={})=>({messageId:'om_q1',chatId:'oc_group',chatType:'group',chatMode:'topic',threadId:'omt_topic',rootId:'om_root',senderId:'ou_front',senderType:'bot',senderIsBot:true,mentionedBot:true,content:'Can API do 4K?',...o});
 const result=(kind='answer',text='Yes, src/api.js:12',target='')=>({kind,text,target});
 function fixture(t,actions=[]){
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'bridge-test-'));const state=new State(dir);
+  const dir=fs.mkdtempSync(path.join(testRoot,'bridge-test-'));const state=new State(dir);
   const calls=[],sends=[];
   const transport={async directory(){return {entries,roster}},async history(){return []},async send(m,text,target){sends.push({m,text,target});return 'om_send'+sends.length}};
   const runtime={async run(ctx){calls.push(ctx);return {sessionId:ctx.sessionId??'session-'+calls.length,result:actions.shift()??result()}}};

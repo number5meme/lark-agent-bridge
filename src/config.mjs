@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {configPath,statePath,projectRoot} from './project-path.mjs';
 export const isId = (v,p) => typeof v === 'string' && new RegExp('^'+p+'_[A-Za-z0-9_-]{3,128}$').test(v) && !v.includes('REPLACE');
-export function loadConfig(file='bridge.config.json', env=process.env) {
-  const c=JSON.parse(fs.readFileSync(file,'utf8'));
+export function loadConfig(file='bridge.config.json', env=process.env, root=projectRoot) {
+  const c=JSON.parse(fs.readFileSync(configPath(file,root),'utf8'));
   if (!isId(c.appId,'cli') || !env.LARK_APP_SECRET) throw Error('Configure appId and LARK_APP_SECRET.');
   if (!['https://open.larksuite.com','https://open.feishu.cn'].includes(c.domain)) throw Error('Invalid Lark domain');
   if (!Array.isArray(c.projects)||!c.projects.length) throw Error('At least one approved project is required');
@@ -18,7 +19,7 @@ export function loadConfig(file='bridge.config.json', env=process.env) {
     if (!Array.isArray(allowed)||allowed.some(x=>!isId(x,'ou'))) throw Error('Invalid allowedUserOpenIds');
     return {...p,workspace:fs.realpathSync(p.workspace),allowedUserOpenIds:allowed,maxTurnsPerTopic:Math.min(50,Math.max(1,p.maxTurnsPerTopic??20)),maxHandoffsPerTopic:Math.min(8,Math.max(0,p.maxHandoffsPerTopic??3))};
   });
-  c.stateDir=path.resolve(path.dirname(path.resolve(file)),c.stateDir??'.state');
+  c.stateDir=statePath(c.stateDir??'.state',root);
   c.runtime.timeoutSeconds=Math.min(900,Math.max(10,c.runtime.timeoutSeconds??180));
   return c;
 }

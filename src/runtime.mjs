@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
+import {confinedPath} from './project-path.mjs';
 const schema={type:'object',additionalProperties:false,required:['kind','text','target'],properties:{kind:{type:'string',enum:['answer','ask_human','ask_agent']},text:{type:'string'},target:{type:'string'}}};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function validateResult(r) {
@@ -26,15 +27,17 @@ function runProcess(command,args,input,{cwd,env,timeout,signal}) {
 }
 export function makeRuntime(config,stateDir) {
   const r=config.runtime;
-  const schemaPath=path.join(stateDir,'output-schema.json');
+  const schemaPath=confinedPath(stateDir,'output-schema.json');
+  const tmp=confinedPath(stateDir,'tmp');fs.mkdirSync(tmp,{recursive:true,mode:0o700});
   fs.writeFileSync(schemaPath,JSON.stringify(schema),{mode:0o600});
   // Do not forward Lark credentials or other shell variables to the agent.
-  const env=Object.fromEntries(['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','TMPDIR','SystemRoot','USERPROFILE'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
+  const env=Object.fromEntries(['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','SystemRoot','USERPROFILE'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
+  Object.assign(env,{TMPDIR:tmp,TMP:tmp,TEMP:tmp});
   if(r.type==='codex'){
-    const home=path.join(stateDir,'codex-home');fs.mkdirSync(home,{recursive:true,mode:0o700});env.CODEX_HOME=home;
-    return {type:'codex',home,async run(ctx,{signal}={}){
+    const home=confinedPath(stateDir,'codex-home');fs.mkdirSync(home,{recursive:true,mode:0o700});env.CODEX_HOME=home;
+    return {type:'codex',home,tmp,async run(ctx,{signal}={}){
       if(ctx.sessionId&&!uuid.test(ctx.sessionId))throw Error('Invalid bridge-owned session id');
-      const args=['--sandbox','read-only','--ask-for-approval','never','exec',...(ctx.sessionId?['resume']:[]),'--json','--skip-git-repo-check','--output-schema',schemaPath,...(ctx.sessionId?[ctx.sessionId]:[]),'-'];
+      const args=['-c','cli_auth_credentials_store="file"','--sandbox','read-only','--ask-for-approval','never','exec',...(ctx.sessionId?['resume']:[]),'--json','--skip-git-repo-check','--output-schema',schemaPath,...(ctx.sessionId?[ctx.sessionId]:[]),'-'];
       const output=await runProcess(r.command,args,buildPrompt(ctx),{cwd:ctx.project.workspace,env,timeout:r.timeoutSeconds,signal});
       const events=output.split('\n').filter(Boolean).map(line=>JSON.parse(line));
       const sessionId=events.find(e=>e.type==='thread.started')?.thread_id??ctx.sessionId;
@@ -45,8 +48,12 @@ export function makeRuntime(config,stateDir) {
     }};
   }
   // External runtimes receive a JSON request on stdin and return one JSON response.
+  // Give adapters explicit private project-local storage, never the user's global home.
+  const storageDir=confinedPath(stateDir,'adapter-home');
+  fs.mkdirSync(storageDir,{recursive:true,mode:0o700});
+  Object.assign(env,{HOME:storageDir,USERPROFILE:storageDir,XDG_CONFIG_HOME:path.join(storageDir,'config'),XDG_CACHE_HOME:path.join(storageDir,'cache'),XDG_DATA_HOME:path.join(storageDir,'data'),XDG_STATE_HOME:path.join(storageDir,'state')});
   return {type:'command',async run(ctx,{signal}={}){
-    const output=await runProcess(r.command,Array.isArray(r.args)?r.args:[],JSON.stringify({version:1,sessionId:ctx.sessionId??null,workspace:ctx.project.workspace,prompt:buildPrompt(ctx),readOnly:true}),{cwd:ctx.project.workspace,env,timeout:r.timeoutSeconds,signal});
+    const output=await runProcess(r.command,Array.isArray(r.args)?r.args:[],JSON.stringify({version:1,sessionId:ctx.sessionId??null,workspace:ctx.project.workspace,storageDir,prompt:buildPrompt(ctx),readOnly:true}),{cwd:storageDir,env,timeout:r.timeoutSeconds,signal});
     const v=JSON.parse(output);if(typeof v.sessionId!=='string'||!v.sessionId||v.sessionId.length>200||(ctx.sessionId&&v.sessionId!==ctx.sessionId))throw Error('Invalid session');
     return {sessionId:v.sessionId,result:validateResult(v.result)};
   }};
