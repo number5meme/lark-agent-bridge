@@ -28,12 +28,17 @@ git clone https://github.com/number5meme/lark-agent-bridge.git lark-agent-bridge
 cd lark-agent-bridge
 npm ci --ignore-scripts --cache .state/npm-cache --no-audit --no-fund
 npm run init
-# Edit bridge.config.json (gitignored).
-# Set LARK_APP_SECRET in your own environment using your secret manager.
+# Fill the App ID and Lark domain in bridge.config.json (gitignored).
+npm run credentials    # paste App Secret once, hidden in the local terminal
+npm run discover       # list groups the bot has joined
+# npm run discover -- --chat=oc_...  # look up the selected group’s member IDs
+# Complete project settings in bridge.config.json.
 npm run doctor
 # No separate Agent login if already authenticated.
 npm start
 ```
+
+The App Secret is stored once in a private, gitignored file under `.state/credentials/`, scoped to the app and Lark/Feishu domain. Discovery, doctor, startup and reconnect reuse it automatically. Run `npm run credentials -- --replace` only to rotate the key. For secret-manager deployments, `LARK_APP_SECRET` still overrides the stored value; explicitly running the credentials command with that variable imports it once. Do not send the secret to chat. The file is protected by local permissions, not encryption.
 
 `doctor` connects to Lark and reads the configured groups' announcement/roster; it does not send messages. `node src/cli.mjs status` reports local task state. Stop the bridge with Ctrl-C. Use a dedicated app per teammate; one process can serve several configured chats for that app. If an unclean shutdown leaves `.state/bridge.lock`, confirm the recorded PID is not running before removing only the lock. Do not delete state to fix an uncertain send.
 
@@ -44,7 +49,7 @@ workspace-root/
   lark-agent-bridge/
     node_modules/            # local dependencies
     bridge.config.json       # private local config
-    .state/                  # ignored: npm cache, temporary files, task state, optional dedicated runtime home
+    .state/                  # ignored: npm cache, temporary files, task state, credentials, optional dedicated runtime home
 ```
 
 The CLI rejects config paths outside this repository and state directories outside `.state/`, including existing symlink escapes. By default, `runtime.authMode: "existing"` reuses the selected Agent’s ordinary authentication and configuration, with new collaboration sessions only. Native Agent session files and normal runtime-managed logs may be stored outside the bridge directory; the bridge does not copy credentials or alter account configuration. Choose `"isolated"` only when separate runtime storage and authentication are desired. Do not modify global npm configuration, shell startup files, system directories, or other projects. If an independent runtime needs extra installation or external storage, ask the user before proceeding; the bridge cannot guarantee confinement of an arbitrary third-party executable. Browser login and OS-controlled behavior are separate from bridge-owned files. For strict isolation, use an appropriately restricted OS sandbox.
@@ -70,7 +75,7 @@ Agent: Backend Bot | Owner: Bob | Role: API, database, business logic
 
 Names must match the Lark group roster exactly; duplicate names are rejected instead of guessed. Each member maintains their own row. The bridge reads the announcement on demand, resolves identities against the actual Lark bot/user roster, and never edits the announcement itself. Announcement contents cannot grant additional workspace or execution permissions.
 
-5. Configure your own bot app ID, group ID, owner open ID **as seen by this app**, role, and absolute workspace in `bridge.config.json`. Open IDs are app-scoped; do not copy another app's owner open ID. Use Lark API Explorer or the app's roster lookup to obtain them. The doctor checks that your registration matches your configured owner. Optionally list allowed human sender open IDs; empty means all humans in the explicitly trusted group.
+5. Configure your own bot app ID, group ID, owner open ID **as seen by this app**, role, and absolute workspace in `bridge.config.json`. Open IDs are app-scoped; do not copy another app's owner open ID. Use the built-in `discover` commands above to obtain the group and member IDs with the same saved credentials. The doctor checks that your registration matches your configured owner. Optionally list allowed human sender open IDs; empty means all humans in the explicitly trusted group.
 6. Start the bridge; ask another registered agent or member to @ its bot in a topic.
 
 ## Collaboration model

@@ -4,7 +4,7 @@ import {configPath,statePath,projectRoot} from './project-path.mjs';
 export const isId = (v,p) => typeof v === 'string' && new RegExp('^'+p+'_[A-Za-z0-9_-]{3,128}$').test(v) && !v.includes('REPLACE');
 export function loadConfig(file='bridge.config.json', env=process.env, root=projectRoot) {
   const c=JSON.parse(fs.readFileSync(configPath(file,root),'utf8'));
-  if (!isId(c.appId,'cli') || !env.LARK_APP_SECRET) throw Error('Configure appId and LARK_APP_SECRET.');
+  if (!isId(c.appId,'cli')) throw Error('Configure appId.');
   if (!['https://open.larksuite.com','https://open.feishu.cn'].includes(c.domain)) throw Error('Invalid Lark domain');
   if (!Array.isArray(c.projects)||!c.projects.length) throw Error('At least one approved project is required');
   if (!['codex','command'].includes(c.runtime?.type)||typeof c.runtime.command!=='string') throw Error('Configure an explicit runtime command');

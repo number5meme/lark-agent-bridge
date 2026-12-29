@@ -35,9 +35,21 @@
 
 ### 3. 绑定本地协作环境
 
-在已 Git 忽略的 `bridge.config.json` 中填写本人 App ID、所属群 Chat ID、本人在该应用下的 Open ID、项目名称、真实工作区绝对路径、职责等；Open ID 不能直接沿用另一应用的值。使用官方 API Explorer 核实身份与群 ID。
+先在已 Git 忽略的 `bridge.config.json` 填写本人 App ID 和 Lark/飞书域名。随后在真实本地终端运行：
 
-App Secret 由用户通过私有环境变量 `LARK_APP_SECRET` 或本机密钥管理器提供，不打印、不上传、不写入 Git。不要从其他应用的凭证库中复制密钥。
+```sh
+npm run credentials
+```
+
+用户只需在隐藏输入提示中粘贴 **一次 App Secret**，无需把密钥发到 Agent 聊天里。凭证按应用和平台保存在 `.state/credentials/` 的私有文件内（不进入 Git），以后检查、身份和群 ID 查询、启动及重连均自动复用。已有凭证时直接跳过；已有明确提供的 `LARK_APP_SECRET` 环境变量时可通过同一命令一次导入。只有更换密钥才执行 `npm run credentials -- --replace`。
+
+```sh
+npm run discover
+# 确认目标群后，用真实 Chat ID 替换示例：
+npm run discover -- --chat=oc_...
+```
+
+将发现的 Chat ID、本人在该应用下的 Open ID、项目名称、真实工作区绝对路径及职责写入配置。Open ID 不得直接沿用另一应用的值。凭证与查询结果留在本地，不能打印或上传密钥。
 
 选择运行时：
 

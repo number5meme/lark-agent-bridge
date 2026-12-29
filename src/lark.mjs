@@ -32,6 +32,11 @@ export class LarkTransport {
     }else throw Error('Unknown announcement type');
     return {entries:parseDirectory(text,roster),roster};
   }
+  async discover(chatId){
+    // Explicit read-only discovery before the full project config exists.
+    const list=chatId?await this.channel.getChatMembers(chatId):await this.channel.listChats();
+    return list.map(({id,name})=>({id,name}));
+  }
   async history(threadId) {
     if(!threadId?.startsWith('omt_'))return [];
     const page=check(await this.channel.rawClient.im.v1.message.list({params:{container_id_type:'thread',container_id:threadId,page_size:40,sort_type:'ByCreateTimeDesc'}}));
