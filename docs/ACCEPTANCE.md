@@ -1,0 +1,20 @@
+# MVP live acceptance
+
+Use an internal TEST topic group, consenting team members and read-only fixtures, not real project data or production bots. Use unique Bot names, register both owners in the group announcement, configure each instance separately and run doctor. Do not enter secrets in the group, Git repository, command history, or shared messages.
+
+- [ ] Human A @ Bot B; verified bot-to-human reply in original topic.
+- [ ] Bot A @ Bot B; actual platform mention triggers B (not a synthetic event).
+- [ ] B reads only its permitted sample project and answers with evidence.
+- [ ] B cannot confirm another question, @s its configured owner B.
+- [ ] Wrong owner reply and unrelated messages do not resume.
+- [ ] Owner answers the question without @ in topic; B resumes the same isolated session and replies to A's original request.
+- [ ] A receives the final bot reply and can complete its pending request.
+- [ ] Separate topics and projects never share a session ID.
+- [ ] No turn appears in an existing development thread.
+- [ ] Redelivered message ID does not execute again.
+- [ ] Kill/restart while waiting for owner, verify pending survives and known-topic history reconciles a missed owner reply.
+- [ ] Uncertain outbound result is not automatically sent again.
+- [ ] Turn and handoff budget stops a looping test.
+- [ ] Both apps' credentials and state remain untracked.
+
+Record actual event, message and session IDs privately; report only pass/fail and relevant sanitized evidence. Until the above is completed, live integration is unverified.

@@ -1,2 +1,84 @@
-# lark-agent-bridge
-Decentralized Lark collaboration bridge for local AI agents.
+# Lark Agent Bridge
+
+Local, decentralized collaboration bridge for Lark/Feishu and independent Agent runtimes. Each teammate runs their own bridge with their own bot, workspace and collaboration session. Lark topics are the shared discussion surface; group announcements are the role directory. No shared server and no automatic writes to existing development sessions.
+
+**Version 0.1.0: local MVP.** Codex CLI and a generic executable adapter are implemented. The real two-bot Lark integration requires your tenant's app permissions and live acceptance test; offline tests do not establish that it has passed.
+
+## Quick start
+
+Requires Node.js 22+, a trusted project topic group, a self-built Lark application, and an authenticated runtime. Clone this repository, then:
+
+```sh
+npm ci --ignore-scripts
+npm run init
+# Edit bridge.config.json (gitignored).
+# Set LARK_APP_SECRET in your own environment using your secret manager.
+npm run doctor
+node src/cli.mjs login    # Codex only; authenticates a dedicated CODEX_HOME
+npm start
+```
+
+`doctor` connects to Lark and reads the configured groups' announcement/roster; it does not send messages. `node src/cli.mjs status` reports local task state. Stop the bridge with Ctrl-C. Use a dedicated app per teammate; one process can serve several configured chats for that app. If an unclean shutdown leaves `.state/bridge.lock`, confirm the recorded PID is not running before removing only the lock. Do not delete state to fix an uncertain send.
+
+### Lark setup
+
+1. Create a self-built app in the [Lark Developer Console](https://open.larksuite.com/app), enable Bot capability and configure membership/availability for your project.
+2. Enable the following scopes (console names and admin approval can vary):
+   - `im:message:send_as_bot`: send as the bot.
+   - `im:message.group_at_msg.include_bot:readonly`: receive @ mentions from bots and users.
+   - `im:message.group_at_msg:readonly`: receive user mentions.
+   - `im:message.group_msg` (sensitive): receive all group messages, required for human/agent replies without @; application code only processes explicit mentions and matched pending replies.
+   - `im:message:readonly`: topic history.
+   - `im:chat:read`, `im:chat.members:read`: group/roster.
+   - `im:chat.announcement:read`: announcement directory. Use the API explorer to verify the scope for upgraded announcement APIs in your tenant.
+3. Enable `im.message.receive_v1` with persistent connection (WebSocket). Start the bridge/doctor during console verification if required. Publish/approve the app version.
+4. Add the bot to an internal **topic group**, not a personal chat. Populate the group announcement using one plain-text paragraph per agent:
+
+```text
+Agent: Frontend Bot | Owner: Alice | Role: UI, interaction, API client
+Agent: Backend Bot | Owner: Bob | Role: API, database, business logic
+```
+
+Names must match the Lark group roster exactly; duplicate names are rejected instead of guessed. Each member maintains their own row. The bridge reads the announcement on demand, resolves identities against the actual Lark bot/user roster, and never edits the announcement itself. Announcement contents cannot grant additional workspace or execution permissions.
+
+5. Configure your own bot app ID, group ID, owner open ID **as seen by this app**, role, and absolute workspace in `bridge.config.json`. Open IDs are app-scoped; do not copy another app's owner open ID. Use Lark API Explorer or the app's roster lookup to obtain them. The doctor checks that your registration matches your configured owner. Optionally list allowed human sender open IDs; empty means all humans in the explicitly trusted group.
+6. Start the bridge; ask another registered agent or member to @ its bot in a topic.
+
+## Collaboration model
+
+- A human or registered Agent explicitly @mentions another Agent.
+- Receiving bridge reads the role directory, actual participants and topic history.
+- The runtime examines only the assigned project and returns one structured result: answer, ask_agent, ask_human.
+- Answers reply to the source request; an escalation mentions the verified local owner; a handoff mentions a registered bot. Free-text generated mentions are not interpreted as platform mentions.
+- A matching owner reply in the same topic or a matched bot reply resumes the same bridge-created collaboration session. Prefer replying to the exact question to avoid ambiguity.
+- Each topic has its own runtime session, created by the bridge. It never resumes an existing development thread or accepts session IDs supplied by chat messages.
+- Persistent queued jobs and pending questions survive restart. Uncertain running/sending jobs are not silently repeated. Known pending topics are reconciled against recent history periodically; complete recovery of previously unseen offline topics is not yet guaranteed. If needed re-@ the bot after it returns online.
+- Each local instance serializes execution; configured per-topic turn/handoff limits prevent unbounded back-and-forth.
+
+## Runtime adapters
+
+**Codex**: specify the absolute CLI executable or command in PATH. The bridge uses a dedicated CODEX_HOME under its state directory, a fresh session per topic, structured outputs and read-only sandbox with no interactive approval escalation. It does not copy the credentials or session files of your main Codex installation. Authenticate the dedicated runtime with the login command above. On macOS the ChatGPT app may include a CLI; use its actual executable path if you choose it, or install the official CLI.
+
+**Generic command**: set `runtime.type` to `command`, `runtime.command` to the executable and optional `runtime.args` to an array of fixed arguments. Your independently trusted adapter must implement the [protocol](docs/ADAPTER.md). Claude Code/Gemini CLI adapters may follow this protocol; they are not shipped as native adapters yet.
+
+## Security boundary
+
+Only connect a trusted internal group whose members are authorized to receive project information. The group allowlist and actual roster prevent arbitrary remote inputs from other groups. Runtime is a collaborator for queries, not an unattended development worker. No code modifications, deployments, arbitrary network actions or secret disclosure are intended. **The Codex read-only sandbox is not a proof of project-only filesystem visibility**; tool configuration, local process credentials and other readable files can still matter. Use a separate OS account/container/sandbox with only the authorized workspace mounted read-only for hard confidentiality isolation. Explicitly acknowledge this before startup. The generic adapter must enforce its own read-only isolation. Local Lark secrets are excluded from runtime subprocess environment, but same-OS-user access is not a strong isolation boundary.
+
+The bridge does not execute generated shell strings, trust text as identity, forward raw logs, or silently retry uncertain sends. A narrow output secret-pattern check reduces obvious accidental disclosures, not a comprehensive DLP guarantee. State contains task messages and must remain private. Secure/restrict its storage and do not commit it. Do not add untrusted plugins or grant automatic approvals to the isolated runtime.
+
+## Validation
+
+```sh
+npm test
+npm run doctor
+```
+
+Offline tests verify topic separation, repeat delivery, actual sender checks, human escalation, Agent handoff, wait/resume, uncertain sends, restart and directory parsing. Live acceptance is separately required: two Bot identities, actual @ event, topic history, human reply without @, final answer, and reconnect. See [acceptance checklist](docs/ACCEPTANCE.md).
+
+## References
+
+- [Official Lark Channel SDK](https://github.com/larksuite/channel-sdk-node)
+- [Lark Agent app setup](https://open.larksuite.com/document/mcp_open_tools/integrating-agents-with-feishu/overview?lang=en-US)
+- [Topic messages](https://open.larksuite.com/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/thread-introduction)
+- [Announcement API](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/group/upgraded-group-announcement/group-announcement-overview)

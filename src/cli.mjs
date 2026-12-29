@@ -1,0 +1,72 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {loadConfig} from './config.mjs';
+import {State} from './state.mjs';
+import {Bridge} from './bridge.mjs';
+import {LarkTransport} from './lark.mjs';
+import {makeRuntime} from './runtime.mjs';
+process.umask(0o077);
+const [cmd='help',file='bridge.config.json']=process.argv.slice(2);
+const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const configFile=path.resolve(file);
+async function main(){
+  if(cmd==='init'){
+    fs.copyFileSync(path.join(root,'bridge.config.example.json'),configFile,fs.constants.COPYFILE_EXCL);
+    console.log('Created '+configFile+'; fill settings and set LARK_APP_SECRET in your environment.');
+    return;
+  }
+  if(cmd==='status'){
+    const c=JSON.parse(fs.readFileSync(configFile,'utf8'));
+    const dir=path.resolve(path.dirname(configFile),c.stateDir??'.state');
+    const state=JSON.parse(fs.readFileSync(path.join(dir,'state.json'),'utf8'));
+    console.log(JSON.stringify({topics:Object.values(state.topics).map(t=>({key:t.key,status:t.status,turns:t.turns,handoffs:t.handoffs})),jobs:Object.values(state.jobs).map(({id,status})=>({id,status}))},null,2));
+    return;
+  }
+  if(!['start','doctor','login'].includes(cmd)){console.log('Usage: node src/cli.mjs init|doctor|login|start|status [config.json]');return}
+  const config=loadConfig(configFile);
+  fs.mkdirSync(config.stateDir,{recursive:true,mode:0o700});
+  if(cmd==='login'){
+    if(config.runtime.type!=='codex')throw Error('Configured runtime does not use Codex login');
+    const rt=makeRuntime(config,config.stateDir);
+    const env=Object.fromEntries(['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','TMPDIR'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
+    const p=spawnSync(config.runtime.command,['login'],{stdio:'inherit',env:{...env,CODEX_HOME:rt.home}});
+    process.exitCode=p.status??1;return;
+  }
+  const transport=new LarkTransport(config,process.env.LARK_APP_SECRET);
+  if(cmd==='doctor'){
+    // Receive and inspect read-only API capabilities, no messages sent.
+    try{
+      const identity=await transport.connect(()=>{});
+      console.log('Bot authenticated: '+identity.name+' ('+identity.openId+')');
+      for(const p of config.projects){
+        const d=await transport.directory(p.chatId);
+        const owner=d.roster.some(x=>!x.isBot&&x.id===p.ownerOpenId);
+        const registered=d.entries.some(x=>x.botId===identity.openId&&x.ownerId===p.ownerOpenId);
+        console.log(p.name+': directory '+d.entries.length+' valid entries; owner '+(owner?'found':'missing')+'; own registration '+(registered?'found':'missing'));
+        if(!owner||!registered)process.exitCode=1;
+      }
+    }finally{await transport.close()}return;
+  }
+  const state=new State(config.stateDir);
+  const binding=createHash('sha256').update(JSON.stringify({appId:config.appId,domain:config.domain,runtime:config.runtime.type,command:config.runtime.command,projects:config.projects.map(p=>({chatId:p.chatId,workspace:p.workspace,ownerOpenId:p.ownerOpenId})).sort((a,b)=>a.chatId.localeCompare(b.chatId))})).digest('hex');
+  if(state.data.binding&&state.data.binding!==binding){state.close();throw Error('State binding changed; use a new stateDir rather than reusing sessions')}
+  state.data.binding=binding;state.save();
+  let bridge,stopping=false,reconcileTimer;
+  const early=[];
+  async function stop(){
+    if(stopping)return;stopping=true;clearInterval(reconcileTimer);
+    bridge?.cancel();await transport.close().catch(()=>{});await bridge?.drain();state.close();
+  }
+  process.once('SIGINT',()=>void stop());process.once('SIGTERM',()=>void stop());
+  try{
+    const bot=await transport.connect(m=>{if(stopping)return;if(!bridge){if(early.length<200)early.push(m);return}bridge.accept(m)});
+    bridge=new Bridge({config,state,runtime:makeRuntime(config,config.stateDir),transport,botId:bot.openId});
+    bridge.restore();for(const m of early)bridge.accept(m);
+    void bridge.reconcilePending();reconcileTimer=setInterval(()=>void bridge.reconcilePending(),60000);reconcileTimer.unref();
+    console.log('Lark Agent Bridge connected as '+bot.name);
+  }catch(e){await stop();throw e}
+}
+main().catch(()=>{console.error('Bridge command failed. Check configuration, permissions, runtime login and local state lock.');process.exitCode=1});

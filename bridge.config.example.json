@@ -1,0 +1,21 @@
+{
+  "appId": "cli_REPLACE",
+  "domain": "https://open.larksuite.com",
+  "stateDir": ".state",
+  "runtime": {
+    "type": "codex",
+    "command": "codex",
+    "timeoutSeconds": 180,
+    "acknowledgeReadScope": false
+  },
+  "projects": [{
+    "chatId": "oc_REPLACE",
+    "name": "Example Project",
+    "workspace": "/absolute/path/to/project",
+    "ownerOpenId": "ou_REPLACE",
+    "role": "Backend",
+    "allowedUserOpenIds": [],
+    "maxTurnsPerTopic": 20,
+    "maxHandoffsPerTopic": 3
+  }]
+}

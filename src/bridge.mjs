@@ -1,0 +1,90 @@
+const kind=m=>m.senderIsBot===true||['bot','app'].includes(m.senderType)?'bot':m.senderType==='user'?'human':'unknown';
+const mini=m=>({messageId:m.messageId,chatId:m.chatId,chatType:m.chatType,chatMode:m.chatMode,threadId:m.threadId,rootId:m.rootId,replyToMessageId:m.replyToMessageId,senderId:m.senderId,senderType:m.senderType,senderIsBot:m.senderIsBot,mentionedBot:m.mentionedBot===true,content:String(m.content??'').slice(0,6000),createTime:m.createTime??Date.now()});
+const sameTopic=(t,m)=>t.chatId===m.chatId&&(t.rootId===(m.rootId??m.messageId)||(m.threadId&&t.threadId===m.threadId)||(t.pending?.questionId&&t.pending.questionId===m.replyToMessageId));
+const safeOutput=(text)=>!/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\b)/.test(text);
+export class Bridge {
+  constructor({config,state,runtime,transport,botId}){
+    Object.assign(this,{config,state,runtime,transport,botId});
+    this.projects=new Map(config.projects.map(p=>[p.chatId,p]));
+    this.tail=Promise.resolve();this.active=null;
+  }
+  topicFor(m){return Object.values(this.state.data.topics).find(t=>sameTopic(t,m))}
+  accept(raw) {
+    const m=mini(raw),p=this.projects.get(m.chatId);
+    if(!p||m.chatType!=='group'||!m.messageId||!m.senderId||m.senderId===this.botId||kind(m)==='unknown'||!m.content.trim())return false;
+    if(m.chatMode!=='topic'&&!m.threadId)return false; // group topics required for isolation
+    if(kind(m)==='human'&&p.allowedUserOpenIds?.length&&!p.allowedUserOpenIds.includes(m.senderId)&&m.senderId!==p.ownerOpenId)return false;
+    const id=m.chatId+':'+m.messageId;if(this.state.data.jobs[id])return false;
+    let t=this.topicFor(m);
+    const pending=t?.pending;
+    const continuation=Boolean(pending&&pending.expectedSender===m.senderId&&pending.kind===kind(m)&&((m.replyToMessageId===pending.questionId)||(pending.kind==='human'&&sameTopic(t,m))));
+    if(!continuation&&!m.mentionedBot)return false;
+    if(t?.pending&&!continuation)return false;
+    if(!t){
+      const key=m.chatId+':'+(m.rootId??m.threadId??m.messageId);
+      t={key,chatId:m.chatId,rootId:m.rootId??m.messageId,threadId:m.threadId??null,sessionId:null,turns:0,handoffs:0,status:'queued',pending:null};
+      this.state.data.topics[key]=t;
+    }
+    if(m.threadId)t.threadId=m.threadId;
+    // Atomically reserve a response so several replies cannot resume the same pending decision.
+    if(continuation&&pending.claimedBy)return false;
+    if(continuation)pending.claimedBy=id;
+    this.state.data.jobs[id]={id,topicKey:t.key,message:m,continuation,status:'queued',receivedAt:Date.now()};
+    this.state.save(); this.enqueue(id);return true;
+  }
+  enqueue(id){this.tail=this.tail.then(()=>this.process(id)).catch(()=>console.error('Bridge processing error; inspect local status'))}
+  restore(){for(const j of Object.values(this.state.data.jobs))if(j.status==='queued')this.enqueue(j.id)}
+  async drain(){await this.tail}
+  async process(id){
+    const j=this.state.data.jobs[id];if(!j||j.status!=='queued')return;
+    const t=this.state.data.topics[j.topicKey],p=this.projects.get(t.chatId),m=j.message;
+    if(!p){j.status='failed';this.state.save();return}
+    if(t.pending&&(!j.continuation||t.pending.claimedBy!==id)){j.status='superseded';this.state.save();return}
+    if(t.turns>=p.maxTurnsPerTopic){j.status='limit';t.status='limit';this.state.save();return}
+    const pending=j.continuation?t.pending:null;
+    if(j.continuation)t.pending=null;
+    else t.originMessage=m;
+    j.status='running';t.status='running';t.turns++;this.state.save();
+    this.active=new AbortController();
+    try {
+      const {entries,roster}=await this.transport.directory(t.chatId);
+      if(kind(m)==='bot'&&!entries.some(e=>e.botId===m.senderId))throw Error('Unregistered bot');
+      if(kind(m)==='human'&&!roster.some(x=>!x.isBot&&x.id===m.senderId))throw Error('Unknown human sender');
+      const owner=roster.find(x=>!x.isBot&&x.id===p.ownerOpenId);
+      if(!owner?.name)throw Error('Configured owner not present in group');
+      const history=await this.transport.history(t.threadId);
+      // The only runtime sessions available are created by this bridge for this topic.
+      const out=await this.runtime.run({project:p,message:m,history,directory:entries.map(({name,owner,role})=>({name,owner,role})),pending:pending?{kind:pending.kind,question:pending.question}:null,sessionId:t.sessionId},{signal:this.active.signal});
+      t.sessionId=out.sessionId;
+      let {kind:action,text,target:name}=out.result;
+      if(!safeOutput(text))throw Error('Secret-pattern output suppressed');
+      let target=null;
+      if(action==='ask_agent'){
+        const entry=entries.find(e=>e.name===name&&e.botId!==this.botId&&e.botId!==m.senderId);
+        if(!entry||t.handoffs>=p.maxHandoffsPerTopic){action='ask_human';text='协作对象无法确认或已达交接上限。\n'+text}
+        else {target={id:entry.botId,name:entry.name,isBot:true};t.handoffs++}
+      }
+      if(action==='ask_human')target={id:owner.id,name:owner.name,isBot:false};
+      if(this.active.signal.aborted)throw Error('Cancelled');
+      // Persist intent and session before send. If delivery is uncertain, never auto-resend.
+      j.status='sending';j.action=action;t.status='sending';this.state.save();
+      const sent=await this.transport.send(action==='answer'?(t.originMessage??m):m,text,target);
+      j.status='complete';j.replyId=sent;
+      t.pending=target?{kind:target.isBot?'bot':'human',expectedSender:target.id,questionId:sent,question:text,createdAt:Date.now()}:null;
+      t.status=target?(target.isBot?'waiting_agent':'waiting_human'):'complete';
+      this.state.save();
+    }catch(e){
+      j.status=j.status==='sending'?'uncertain':this.active.signal.aborted?'cancelled':'failed';
+      t.status=j.status;
+      // A failed continuation should not silently discard the outstanding question.
+      if(pending&&j.status==='failed'){t.pending={...pending};delete t.pending.claimedBy}
+      this.state.save();console.error('Job '+j.status+'; inspect local status (details omitted to protect project data)');
+    }finally{this.active=null}
+  }
+  async reconcilePending(){
+    for(const t of Object.values(this.state.data.topics).filter(x=>x.pending&&!x.pending.claimedBy&&x.threadId).slice(0,20)){
+      try{const history=await this.transport.history(t.threadId);for(const h of history){if(h.senderId!==t.pending?.expectedSender||(!h.replyToMessageId&&h.createTime<(t.pending?.createdAt??Date.now())))continue;this.accept({...h,chatId:t.chatId,chatType:'group',chatMode:'topic',threadId:t.threadId,rootId:t.rootId});}}catch{console.error('Pending history check unavailable');}
+    }
+  }
+  cancel(){this.active?.abort();}
+}
