@@ -33,11 +33,17 @@ export function makeRuntime(config,stateDir) {
   // Do not forward Lark credentials or other shell variables to the agent.
   const env=Object.fromEntries(['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','SystemRoot','USERPROFILE'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
   Object.assign(env,{TMPDIR:tmp,TMP:tmp,TEMP:tmp});
+  const isolated=r.authMode==='isolated';
   if(r.type==='codex'){
-    const home=confinedPath(stateDir,'codex-home');fs.mkdirSync(home,{recursive:true,mode:0o700});env.CODEX_HOME=home;
-    return {type:'codex',home,tmp,async run(ctx,{signal}={}){
+    const home=isolated?confinedPath(stateDir,'codex-home'):null;
+    const flags=isolated?['-c','cli_auth_credentials_store="file"']:[];
+    if(isolated){fs.mkdirSync(home,{recursive:true,mode:0o700});env.CODEX_HOME=home}
+    else if(process.env.CODEX_HOME)env.CODEX_HOME=process.env.CODEX_HOME;
+    // Reuse the selected runtime's ordinary login, not any existing conversation.
+
+    return {type:'codex',home,tmp,env,flags,async run(ctx,{signal}={}){
       if(ctx.sessionId&&!uuid.test(ctx.sessionId))throw Error('Invalid bridge-owned session id');
-      const args=['-c','cli_auth_credentials_store="file"','--sandbox','read-only','--ask-for-approval','never','exec',...(ctx.sessionId?['resume']:[]),'--json','--skip-git-repo-check','--output-schema',schemaPath,...(ctx.sessionId?[ctx.sessionId]:[]),'-'];
+      const args=[...flags,'--sandbox','read-only','--ask-for-approval','never','exec',...(ctx.sessionId?['resume']:[]),'--json','--skip-git-repo-check','--output-schema',schemaPath,...(ctx.sessionId?[ctx.sessionId]:[]),'-'];
       const output=await runProcess(r.command,args,buildPrompt(ctx),{cwd:ctx.project.workspace,env,timeout:r.timeoutSeconds,signal});
       const events=output.split('\n').filter(Boolean).map(line=>JSON.parse(line));
       const sessionId=events.find(e=>e.type==='thread.started')?.thread_id??ctx.sessionId;
@@ -48,12 +54,13 @@ export function makeRuntime(config,stateDir) {
     }};
   }
   // External runtimes receive a JSON request on stdin and return one JSON response.
-  // Give adapters explicit private project-local storage, never the user's global home.
+  // Give adapters explicit project-local storage; use existing runtime authentication by default.
   const storageDir=confinedPath(stateDir,'adapter-home');
   fs.mkdirSync(storageDir,{recursive:true,mode:0o700});
-  Object.assign(env,{HOME:storageDir,USERPROFILE:storageDir,XDG_CONFIG_HOME:path.join(storageDir,'config'),XDG_CACHE_HOME:path.join(storageDir,'cache'),XDG_DATA_HOME:path.join(storageDir,'data'),XDG_STATE_HOME:path.join(storageDir,'state')});
+  if(isolated)Object.assign(env,{HOME:storageDir,USERPROFILE:storageDir,XDG_CONFIG_HOME:path.join(storageDir,'config'),XDG_CACHE_HOME:path.join(storageDir,'cache'),XDG_DATA_HOME:path.join(storageDir,'data'),XDG_STATE_HOME:path.join(storageDir,'state')});
+  else for(const key of ['XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_DATA_HOME','XDG_STATE_HOME'])if(process.env[key])env[key]=process.env[key];
   return {type:'command',async run(ctx,{signal}={}){
-    const output=await runProcess(r.command,Array.isArray(r.args)?r.args:[],JSON.stringify({version:1,sessionId:ctx.sessionId??null,workspace:ctx.project.workspace,storageDir,prompt:buildPrompt(ctx),readOnly:true}),{cwd:storageDir,env,timeout:r.timeoutSeconds,signal});
+    const output=await runProcess(r.command,Array.isArray(r.args)?r.args:[],JSON.stringify({version:1,sessionId:ctx.sessionId??null,workspace:ctx.project.workspace,storageDir,authMode:isolated?'isolated':'existing',prompt:buildPrompt(ctx),readOnly:true}),{cwd:storageDir,env,timeout:r.timeoutSeconds,signal});
     const v=JSON.parse(output);if(typeof v.sessionId!=='string'||!v.sessionId||v.sessionId.length>200||(ctx.sessionId&&v.sessionId!==ctx.sessionId))throw Error('Invalid session');
     return {sessionId:v.sessionId,result:validateResult(v.result)};
   }};

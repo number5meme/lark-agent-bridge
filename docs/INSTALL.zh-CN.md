@@ -1,16 +1,16 @@
 # 让你的 Agent 安装 Lark Agent Bridge
 
-把以下内容直接发给你电脑上的 Codex、Claude Code 或其他具有本地终端操作能力的 Agent：
+把以下内容直接发给你电脑上的 Codex、Claude Code、OpenCode 或其他具有本地终端操作能力的 Agent：
 
 > 请阅读 https://github.com/number5meme/lark-agent-bridge/blob/main/docs/INSTALL.zh-CN.md ，在我的电脑上安装 Lark Agent Bridge，并引导我将自己的 Agent 接入指定的 Lark 项目群。请完成可自动执行的步骤，需要我登录、授权或输入凭证时再向我提问。
 
-目标是让每位成员在自己的电脑部署独立 Bridge 与协作会话，通过 Lark 群话题和其他 Agent 协作，不污染现有主工作线程。本指南适用于当前 MVP：已有 Codex CLI 适配器和通用命令协议；Claude Code、Gemini CLI 等需要符合 [适配器协议](ADAPTER.md) 的实现。不能仅凭安装成功就声称已接通真实 Agent 或 Lark。
+目标是让每位成员在自己的电脑部署独立 Bridge 与协作会话，通过 Lark 群话题和其他 Agent 协作，不污染现有主工作线程。本指南适用于当前 MVP：已有 Codex CLI 适配器和通用命令协议；Claude Code、OpenCode、Gemini CLI 等需要符合 [适配器协议](ADAPTER.md) 的实现。不能仅凭安装成功就声称已接通真实 Agent 或 Lark。
 
 ## 安装任务（供执行安装的 Agent）
 
 ### 1. 检查本机条件
 
-- 确认用户选定的安装目录、项目工作区、负责领域和目标 Lark 项目群；优先从当前工作环境辨认能确认的信息，不要擅自扩大工作区。
+- 确认用户选定的安装目录、项目工作区、负责领域、目标 Lark 项目群和希望使用的现有 Agent；优先从当前工作环境辨认能确认的信息，不要擅自扩大工作区。
 - 检查现有 Git、Node.js 22+、npm 和本地 Agent 运行环境。缺少必要软件时停止并请用户决定是否安装，不自动安装系统级或全局软件。
 - 保留现有工作会话与配置。在用户明确选定的工作区根目录仅创建项目同名目录 `lark-agent-bridge/`，不在业务项目目录内部散落文件，也不修改其他工作区：
   ```sh
@@ -22,7 +22,7 @@
   npm run init
   ```
 - 如果目录或配置已存在，先检查当前状态，不覆盖凭证、会话或用户改动。安装失败时排查实际错误，不能以复制命令代替安装结果。
-- **安装范围约束**：依赖仅安装到项目的 `node_modules/`；npm 缓存、测试临时文件、日志、会话和独立 Codex 凭证保存在项目内的 `.state/`，配置保存在 `bridge.config.json`。不得执行全局安装、修改 PATH、Shell 配置、系统设置、其他项目或系统启动项。若适配器无法保持自己的持久化文件在此目录，先向用户说明并询问，不自行扩大范围。登录浏览器产生的浏览器数据由浏览器管理。
+- **安装范围约束**：依赖仅安装到项目的 `node_modules/`；npm 缓存、测试临时文件、Bridge 日志和任务状态保存在项目内的 `.state/`，配置保存在 `bridge.config.json`。默认复用现有 Agent 的认证和配置，并在该 Agent 内创建独立协作会话；原生会话文件与运行时自己的日志仍按其正常路径存储。不得执行全局安装、修改 PATH、Shell 配置、系统设置、其他项目或系统启动项。除现有 Agent 的正常运行时文件外，若需要额外的外部存储或安装，先向用户说明并询问，不自行扩大范围。登录浏览器产生的浏览器数据由浏览器管理。
 
 ### 2. 配置自己的 Lark 应用机器人
 
@@ -41,8 +41,10 @@ App Secret 由用户通过私有环境变量 `LARK_APP_SECRET` 或本机密钥�
 
 选择运行时：
 
-- Codex：设置 `runtime.type` 为 `codex`，填写 CLI 实际路径。执行 `node src/cli.mjs login` 认证独立的 CODEX_HOME；由用户完成登录。Bridge 创建自己的话题会话，不绑定已有主开发线程。
+- 默认复用所选 Agent 已有认证（`runtime.authMode: "existing"`），不要求重新登录，不强制选择 Codex。
+- Codex：设置 `runtime.type` 为 `codex`，填写已有 CLI 实际路径，检查该 CLI 的 `login status`；只有未登录才请用户认证。Bridge 创建自己的话题会话，不绑定已有主开发线程。
 - 其他 Agent：设置 `runtime.type` 为 `command`，使用经过用户授权并符合 [协议](ADAPTER.md) 的适配器；没有适配器时报告缺口，不能假装已经兼容。
+- 只有明确需要独立配置及凭证时，才设 `runtime.authMode: "isolated"`。Codex 此时通过 `node src/cli.mjs login` 认证项目内专用目录；旧版已有协作状态须保留原隔离模式或使用新的状态目录，不能混用会话。
 - 仔细阅读 [安全边界](../README.md#security-boundary)。仅对可信群和授权项目启用读权限；严格隔离需专用账户或沙箱，只挂载授权工作区。由用户确认后才设 `acknowledgeReadScope` 为 true。
 
 ### 4. 登记职责

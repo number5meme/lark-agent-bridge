@@ -8,6 +8,8 @@ export function loadConfig(file='bridge.config.json', env=process.env, root=proj
   if (!['https://open.larksuite.com','https://open.feishu.cn'].includes(c.domain)) throw Error('Invalid Lark domain');
   if (!Array.isArray(c.projects)||!c.projects.length) throw Error('At least one approved project is required');
   if (!['codex','command'].includes(c.runtime?.type)||typeof c.runtime.command!=='string') throw Error('Configure an explicit runtime command');
+  c.runtime.authMode??='existing';
+  if (!['existing','isolated'].includes(c.runtime.authMode)) throw Error('Invalid runtime authMode');
   if (c.runtime.acknowledgeReadScope!==true) throw Error('Read the security section and set acknowledgeReadScope=true to authorize trusted group read access.');
   const ids=new Set();
   c.projects=c.projects.map(p=>{

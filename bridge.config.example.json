@@ -4,6 +4,7 @@
   "stateDir": ".state",
   "runtime": {
     "type": "codex",
+    "authMode": "existing",
     "command": "codex",
     "timeoutSeconds": 180,
     "acknowledgeReadScope": false

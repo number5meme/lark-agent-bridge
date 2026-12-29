@@ -20,7 +20,7 @@ English: Ask your local agent to install [Lark Agent Bridge](https://github.com/
 
 ## Quick start
 
-Requires Node.js 22+, Git, a trusted project topic group, a self-built Lark application, and an authenticated runtime. Choose a workspace root and clone into its own `lark-agent-bridge/` directory. Use existing runtimes; do not install global tools without explicit consent. All bridge-controlled dependencies, npm cache, config, credentials, temporary files and task state remain in this directory.
+Requires Node.js 22+, Git, a trusted project topic group, a self-built Lark application, and an authenticated runtime. Choose a workspace root and clone into its own `lark-agent-bridge/` directory. Use existing runtimes; do not install global tools without explicit consent. All bridge-controlled dependencies, npm cache, config, temporary files and task state remain in this directory. Existing Agent authentication and native session files use the Agent’s ordinary location by default.
 
 ```sh
 cd /path/to/workspace-root
@@ -31,7 +31,7 @@ npm run init
 # Edit bridge.config.json (gitignored).
 # Set LARK_APP_SECRET in your own environment using your secret manager.
 npm run doctor
-node src/cli.mjs login    # Codex only; authenticates a dedicated CODEX_HOME
+# No separate Agent login if already authenticated.
 npm start
 ```
 
@@ -44,10 +44,10 @@ workspace-root/
   lark-agent-bridge/
     node_modules/            # local dependencies
     bridge.config.json       # private local config
-    .state/                  # ignored: npm cache, temporary files, task state, dedicated runtime home
+    .state/                  # ignored: npm cache, temporary files, task state, optional dedicated runtime home
 ```
 
-The CLI rejects config paths outside this repository and state directories outside `.state/`, including existing symlink escapes. Codex authenticates using its private file store within the dedicated `.state/codex-home/` directory rather than changing the existing Codex account/store. Do not modify global npm configuration, shell startup files, system directories, or other projects. If an independent runtime needs extra installation or external storage, ask the user before proceeding; the bridge cannot guarantee confinement of an arbitrary third-party executable. Browser login and OS-controlled behavior are separate from bridge-owned files. For strict isolation, use an appropriately restricted OS sandbox.
+The CLI rejects config paths outside this repository and state directories outside `.state/`, including existing symlink escapes. By default, `runtime.authMode: "existing"` reuses the selected Agent’s ordinary authentication and configuration, with new collaboration sessions only. Native Agent session files and normal runtime-managed logs may be stored outside the bridge directory; the bridge does not copy credentials or alter account configuration. Choose `"isolated"` only when separate runtime storage and authentication are desired. Do not modify global npm configuration, shell startup files, system directories, or other projects. If an independent runtime needs extra installation or external storage, ask the user before proceeding; the bridge cannot guarantee confinement of an arbitrary third-party executable. Browser login and OS-controlled behavior are separate from bridge-owned files. For strict isolation, use an appropriately restricted OS sandbox.
 
 ### Lark setup
 
@@ -86,15 +86,15 @@ Names must match the Lark group roster exactly; duplicate names are rejected ins
 
 ## Runtime adapters
 
-**Codex**: specify the absolute CLI executable or command in PATH. The bridge uses a dedicated CODEX_HOME under its state directory, a fresh session per topic, structured outputs and read-only sandbox with no interactive approval escalation. It does not copy the credentials or session files of your main Codex installation. Authenticate the dedicated runtime with the login command above. On macOS the ChatGPT app may include a CLI; use its actual executable path if you choose it, or install the official CLI.
+**Codex**: specify the absolute CLI executable or command in PATH. The bridge creates a fresh session per topic, uses structured outputs and a read-only sandbox without interactive escalation. It uses the ordinary Codex authentication by default; check with `codex login status` (using the selected executable) and log in only if not already authenticated. For optional isolation, set `runtime.authMode: "isolated"` and run `node src/cli.mjs login`; the dedicated CODEX_HOME lives in `.state/codex-home/`. Do not change authentication modes for active state; use a new state directory or keep the previous mode (`isolated` for older versions). On macOS ChatGPT may already include a CLI; use that executable if available.
 
-**Generic command**: set `runtime.type` to `command`, `runtime.command` to the executable and optional `runtime.args` to an array of fixed arguments. Your independently trusted adapter must implement the [protocol](docs/ADAPTER.md). Claude Code/Gemini CLI adapters may follow this protocol; they are not shipped as native adapters yet.
+**Generic command**: set `runtime.type` to `command`, `runtime.command` to the executable and optional `runtime.args` to an array of fixed arguments. Your independently trusted adapter must implement the [protocol](docs/ADAPTER.md). Claude Code/OpenCode/Gemini CLI adapters may follow this protocol; they are not shipped as native adapters yet.
 
 ## Security boundary
 
 Only connect a trusted internal group whose members are authorized to receive project information. The group allowlist and actual roster prevent arbitrary remote inputs from other groups. Runtime is a collaborator for queries, not an unattended development worker. No code modifications, deployments, arbitrary network actions or secret disclosure are intended. **The Codex read-only sandbox is not a proof of project-only filesystem visibility**; tool configuration, local process credentials and other readable files can still matter. Use a separate OS account/container/sandbox with only the authorized workspace mounted read-only for hard confidentiality isolation. Explicitly acknowledge this before startup. The generic adapter must enforce its own read-only isolation. Local Lark secrets are excluded from runtime subprocess environment, but same-OS-user access is not a strong isolation boundary.
 
-The bridge does not execute generated shell strings, trust text as identity, forward raw logs, or silently retry uncertain sends. A narrow output secret-pattern check reduces obvious accidental disclosures, not a comprehensive DLP guarantee. State contains task messages and must remain private. Secure/restrict its storage and do not commit it. Do not add untrusted plugins or grant automatic approvals to the isolated runtime.
+The bridge does not execute generated shell strings, trust text as identity, forward raw logs, or silently retry uncertain sends. A narrow output secret-pattern check reduces obvious accidental disclosures, not a comprehensive DLP guarantee. State contains task messages and must remain private. Secure/restrict its storage and do not commit it. Do not enable untrusted plugins or grant automatic approvals to the collaboration runtime.
 
 ## Validation
 

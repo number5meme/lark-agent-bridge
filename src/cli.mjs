@@ -33,8 +33,11 @@ async function main(){
   if(cmd==='login'){
     if(config.runtime.type!=='codex')throw Error('Configured runtime does not use Codex login');
     const rt=makeRuntime(config,config.stateDir);
-    const env=Object.fromEntries(['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','SystemRoot','USERPROFILE'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
-    const p=spawnSync(config.runtime.command,['-c','cli_auth_credentials_store="file"','login'],{cwd:root,stdio:'inherit',env:{...env,CODEX_HOME:rt.home,TMPDIR:rt.tmp,TMP:rt.tmp,TEMP:rt.tmp}});
+    const options={cwd:root,stdio:'inherit',env:rt.env};
+    const status=spawnSync(config.runtime.command,[...rt.flags,'login','status'],options);
+    if(status.status===0){console.log('Existing runtime authentication is ready; no new login needed.');return}
+    // Only the explicitly invoked login command can start interactive authentication.
+    const p=spawnSync(config.runtime.command,[...rt.flags,'login'],options);
     process.exitCode=p.status??1;return;
   }
   const transport=new LarkTransport(config,process.env.LARK_APP_SECRET);
@@ -53,8 +56,11 @@ async function main(){
     }finally{await transport.close()}return;
   }
   const state=new State(config.stateDir);
-  const binding=createHash('sha256').update(JSON.stringify({appId:config.appId,domain:config.domain,runtime:config.runtime.type,command:config.runtime.command,projects:config.projects.map(p=>({chatId:p.chatId,workspace:p.workspace,ownerOpenId:p.ownerOpenId})).sort((a,b)=>a.chatId.localeCompare(b.chatId))})).digest('hex');
-  if(state.data.binding&&state.data.binding!==binding){state.close();throw Error('State binding changed; use a new stateDir rather than reusing sessions')}
+  const identity={appId:config.appId,domain:config.domain,runtime:config.runtime.type,command:config.runtime.command,projects:config.projects.map(p=>({chatId:p.chatId,workspace:p.workspace,ownerOpenId:p.ownerOpenId})).sort((a,b)=>a.chatId.localeCompare(b.chatId))};
+  const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
+  const binding=digest({...identity,authMode:config.runtime.authMode});
+  const legacyIsolated=config.runtime.authMode==='isolated'&&state.data.binding===digest(identity);
+  if(state.data.binding&&state.data.binding!==binding&&!legacyIsolated){state.close();throw Error('State binding changed; use a new stateDir rather than reusing sessions')}
   state.data.binding=binding;state.save();
   let bridge,stopping=false,reconcileTimer;
   const early=[];

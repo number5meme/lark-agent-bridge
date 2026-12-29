@@ -1,11 +1,11 @@
 # Adapter v1
 
-The bridge runs a locally chosen, trusted executable (no shell), serializes a JSON request to stdin, and waits for one JSON response on stdout. The bridge chooses the workspace from its local configuration. The adapter process runs in its project-local private storage directory with HOME and XDG paths redirected there; use the explicit workspace for authorized read-only project access. Store adapter credentials, logs, sessions and caches only in storageDir. If your runtime cannot honor these boundaries, do not deploy it without separate authorization and an appropriate OS sandbox. The command, args and workspace are never chosen by remote messages. Secrets should be provisioned by the adapter itself through an approved mechanism; the bridge intentionally does not copy arbitrary environment variables.
+The bridge runs a locally chosen, trusted executable (no shell), serializes a JSON request to stdin, and waits for one JSON response on stdout. The bridge chooses the workspace from its local configuration. The adapter process runs in its project-local storage directory. In the default `existing` mode it receives the ordinary HOME/XDG paths to reuse existing runtime authentication and settings without copying credentials. Store adapter-owned configuration and task data in storageDir; the native runtime may store new sessions in its usual location. In optional `isolated` mode HOME and XDG paths are redirected to storageDir. Use the explicit workspace for authorized read-only access. If a runtime needs additional installation or external storage beyond its existing normal operation, obtain separate authorization. The command, args and workspace are never chosen by remote messages. Secrets should be provisioned by the adapter itself through an approved mechanism; the bridge intentionally does not copy arbitrary environment variables.
 
 Input:
 
 ```json
-{"version":1,"sessionId":null,"workspace":"/project","storageDir":"/workspace-root/lark-agent-bridge/.state/adapter-home","prompt":"Trusted runtime instructions plus explicitly marked untrusted conversation data","readOnly":true}
+{"version":1,"sessionId":null,"workspace":"/project","storageDir":"/workspace-root/lark-agent-bridge/.state/adapter-home","authMode":"existing","prompt":"Trusted runtime instructions plus explicitly marked untrusted conversation data","readOnly":true}
 ```
 
 Output:
