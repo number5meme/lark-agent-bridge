@@ -54,3 +54,19 @@ test('runtime result cannot force a secret to be sent',async t=>{
   const f=fixture(t,[result('answer','-----BEGIN PRIVATE KEY-----')]);
   f.bridge.accept(event());await f.bridge.drain();assert.equal(f.sends.length,0);
 });
+
+test('runtime failure reports safely and remembers an early worker session for retry',async t=>{
+  const f=fixture(t);
+  let first=true;
+  f.runtime.run=async(ctx,{onSession})=>{
+    f.calls.push(ctx);
+    if(first){first=false;onSession('worker-created');throw Error('private diagnostic')}
+    return {sessionId:ctx.sessionId,result:result()};
+  };
+  f.bridge.accept(event());await f.bridge.drain();
+  assert.equal(f.state.data.projectSessions.oc_group,'worker-created');
+  assert.equal(f.sends.length,1);assert.match(f.sends[0].text,/处理失败/);assert.ok(!f.sends[0].text.includes('private'));
+  assert.equal(Object.values(f.state.data.jobs)[0].errorCode,'runtime');
+  f.bridge.accept(event({messageId:'om_retry',rootId:'om_retry',threadId:'omt_retry'}));await f.bridge.drain();
+  assert.equal(f.calls[1].sessionId,'worker-created');assert.equal(f.sends[1].m.threadId,'omt_retry');
+});

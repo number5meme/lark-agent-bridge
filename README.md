@@ -38,9 +38,9 @@ npm run doctor
 npm run bot:start
 ```
 
-The App Secret is stored once in a private, gitignored file under `.state/credentials/`, scoped to the app and Lark/Feishu domain. Discovery, doctor, startup and reconnect reuse it automatically. Run `npm run credentials -- --replace` only to rotate the key. For secret-manager deployments, `LARK_APP_SECRET` still overrides the stored value; explicitly running the credentials command with that variable imports it once. Do not send the secret to chat. The file is protected by local permissions, not encryption.
+The App Secret is stored once in a private, gitignored file under `.state/credentials/`, scoped to the app and Lark/Feishu domain. Discovery, doctor, startup and reconnect reuse it automatically. Run `npm run credentials -- --replace` only to rotate the key. For secret-manager deployments, `LARK_APP_SECRET` is available as a fallback if no saved key exists; explicitly running the credentials command with that variable imports it once. The saved key always takes precedence. Do not send the secret to chat. The file is protected by local permissions, not encryption.
 
-`doctor` connects to Lark and reads the configured groups' announcement/roster; it does not send messages. `node src/cli.mjs status` reports local task state. Use the controls below; Ctrl-C stops a foreground `npm start` run. Use a dedicated app per teammate; one process can serve several configured chats for that app. If an unclean shutdown leaves `.state/bridge.lock`, confirm the recorded PID is not running before removing only the lock. Do not delete state to fix an uncertain send.
+`doctor` checks bot identity, group announcement and roster through REST only; it never starts a second WebSocket or receives messages. `node src/cli.mjs status` reports local task state. Use the controls below; Ctrl-C stops a foreground `npm start` run. Use a dedicated app per teammate; one process can serve several configured chats for that app. If an unclean shutdown leaves `.state/bridge.lock`, confirm the recorded PID is not running before removing only the lock. Do not delete state to fix an uncertain send.
 
 ### Control from your Agent conversation
 
@@ -48,9 +48,9 @@ After installation, tell the local Agent “启动 Bot”, “停止 Bot”, or 
 
 - `npm run bot:start`: start the receiver as a detached background process and wait for confirmed initial connection.
 - `npm run bot:stop`: request graceful stop without deleting credentials, queues or sessions.
-- `npm run bot:status`: inspect the local process heartbeat and lifecycle state.
+- `npm run bot:status`: inspect the local process heartbeat, WebSocket state and latest job status.
 
-No terminal window or additional authentication is needed after the first credential setup. The machine must remain awake and connected. `npm start` is still available for foreground debugging. Background logs and controls stay in the project state directory; no system service or login item is installed. If the local Agent host does not permit detached processes, launch from a normal local terminal. During an outage, new unseen Lark topics may need to be mentioned again. The Agent must distinguish a running process from independently verified Lark connectivity.
+No terminal window or additional authentication is needed after the first credential setup. The machine must remain awake and connected. `npm start` is still available for foreground debugging. Background logs and controls stay in the project state directory; no system service or login item is installed. If the local Agent host does not permit detached processes, launch from a normal local terminal. During an outage, new unseen Lark topics may need to be mentioned again. The Agent must distinguish a running process from Lark connectivity: status can be ready, reconnecting, disconnected, stopped or unknown. The receiver uses the SDK reconnect and keepalive watchdog. Stop the running Bot before changing its configured group, workspace or runtime. One app has a single receiver lock across local instances. If the local Agent supports scheduling, optional user-authorized start/stop schedules may call the same commands on the correct computer and directory; scheduling is not required, never enabled by default, and does not guarantee the computer is awake.
 
 ### Local installation layout
 
@@ -75,7 +75,7 @@ The CLI rejects config paths outside this repository and state directories outsi
    - `im:message:readonly`: topic history.
    - `im:chat:read`, `im:chat.members:read`: group/roster.
    - `im:chat.announcement:read`: announcement directory. Use the API explorer to verify the scope for upgraded announcement APIs in your tenant.
-3. Enable `im.message.receive_v1` with persistent connection (WebSocket). Start the bridge/doctor during console verification if required. Publish/approve the app version.
+3. Enable `im.message.receive_v1` with persistent connection (WebSocket). If the console requires a live WebSocket before publishing a **new** app, first save its credentials, then run `npm run event:verify` in a terminal and save the subscription. Stop the helper before starting the actual Bot. Never use it on an already active app. Publish/approve the app version.
 4. Add the bot to an internal **topic group**, not a personal chat. Populate the group announcement using one plain-text paragraph per agent:
 
 ```text

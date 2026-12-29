@@ -59,20 +59,29 @@ export class Bridge {
     else t.originMessage=m;
     j.status='running';t.status='running';t.turns++;this.state.save();
     this.active=new AbortController();
+    let stage='directory',verified=false;
     try {
       const {entries,roster}=await this.transport.directory(t.chatId);
+      stage='sender_verification';
       if(kind(m)==='bot'&&!entries.some(e=>e.botId===m.senderId))throw Error('Unregistered bot');
       if(kind(m)==='human'&&!roster.some(x=>!x.isBot&&x.id===m.senderId))throw Error('Unknown human sender');
+      stage='owner_verification';
       const owner=roster.find(x=>!x.isBot&&x.id===p.ownerOpenId);
       if(!owner?.name)throw Error('Configured owner not present in group');
+      verified=true;stage='history';
       const history=await this.transport.history(t.threadId);
+      stage='runtime';
       // Lark topic state remains independent; only the project's worker session is shared.
-      const out=await this.runtime.run({project:p,message:m,history,directory:entries.map(({name,owner,role})=>({name,owner,role})),pending:pending?{kind:pending.kind,question:pending.question}:null,sessionId:this.state.data.projectSessions[t.chatId]??null},{signal:this.active.signal});
-      const existing=this.state.data.projectSessions[t.chatId];
-      if(!out.sessionId||(existing&&out.sessionId!==existing)||Object.entries(this.state.data.projectSessions).some(([key,id])=>key!==t.chatId&&id===out.sessionId))throw Error('Unexpected worker session');
-      this.state.data.projectSessions[t.chatId]=out.sessionId;
-      t.sessionId=out.sessionId;
-      this.state.save();
+      const rememberSession=sessionId=>{
+        const existing=this.state.data.projectSessions[t.chatId];
+        if(!sessionId||(existing&&sessionId!==existing)||Object.entries(this.state.data.projectSessions).some(([key,id])=>key!==t.chatId&&id===sessionId))throw Error('Unexpected worker session');
+        this.state.data.projectSessions[t.chatId]=sessionId;
+        t.sessionId=sessionId;
+        this.state.save();
+      };
+      const out=await this.runtime.run({project:p,message:m,history,directory:entries.map(({name,owner,role})=>({name,owner,role})),pending:pending?{kind:pending.kind,question:pending.question}:null,sessionId:this.state.data.projectSessions[t.chatId]??null},{signal:this.active.signal,onSession:rememberSession});
+      rememberSession(out.sessionId);
+      stage='output_validation';
       let {kind:action,text,target:name}=out.result;
       if(!safeOutput(text))throw Error('Secret-pattern output suppressed');
       let target=null;
@@ -84,7 +93,7 @@ export class Bridge {
       if(action==='ask_human')target={id:owner.id,name:owner.name,isBot:false};
       if(this.active.signal.aborted)throw Error('Cancelled');
       // Persist intent and session before send. If delivery is uncertain, never auto-resend.
-      j.status='sending';j.action=action;t.status='sending';this.state.save();
+      stage='send';j.status='sending';j.action=action;t.status='sending';this.state.save();
       const sent=await this.transport.send(action==='answer'?(t.originMessage??m):m,text,target);
       j.status='complete';j.replyId=sent;
       t.pending=target?{kind:target.isBot?'bot':'human',expectedSender:target.id,questionId:sent,question:text,createdAt:Date.now()}:null;
@@ -92,10 +101,21 @@ export class Bridge {
       this.state.save();
     }catch(e){
       j.status=j.status==='sending'?'uncertain':this.active.signal.aborted?'cancelled':'failed';
+      j.errorCode=j.status==='uncertain'?'send_uncertain':j.status==='cancelled'?'cancelled':stage;
       t.status=j.status;
-      // A failed continuation should not silently discard the outstanding question.
       if(pending&&j.status==='failed'){t.pending={...pending};delete t.pending.claimedBy}
-      this.state.save();console.error('Job '+j.status+'; inspect local status (details omitted to protect project data)');
+      this.state.save();
+      // A verified requester should not be left waiting silently when its local Agent fails.
+      // No raw errors, no external mentions; never resend an uncertain delivery.
+      if(verified&&stage==='runtime'&&j.status==='failed'){
+        j.status='sending';j.action='failure_notice';this.state.save();
+        try{
+          j.failureReplyId=await this.transport.send(m,'本次本地 Agent 处理失败，请 Bot 所属成员检查本机 Bot 状态后重试。',null);
+          j.status='failed';
+        }catch{j.status='uncertain';j.errorCode='failure_notice_uncertain'}
+        t.status=j.status;this.state.save();
+      }
+      console.error('Job '+j.status+' ('+j.errorCode+'); inspect local bot status');
     }finally{this.active=null}
   }
   async reconcilePending(){

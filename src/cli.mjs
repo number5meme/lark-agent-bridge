@@ -9,7 +9,7 @@ import {configPath,statePath,confinedPath} from './project-path.mjs';
 import {State} from './state.mjs';
 import {Bridge} from './bridge.mjs';
 import {LarkTransport} from './lark.mjs';
-import {botStatus,launchBackground,stopBackground,workerControl} from './daemon.mjs';
+import {botStatus,launchBackground,stopBackground,workerControl,acquireAppLock} from './daemon.mjs';
 import {makeRuntime} from './runtime.mjs';
 process.umask(0o077);
 const [cmd='help',...args]=process.argv.slice(2);
@@ -40,11 +40,40 @@ async function main(){
     finally{await transport.close()}
     return;
   }
+  if(cmd==='event:verify'){
+    // For initial app setup only, when the Lark console explicitly requires
+    // a live connection before publishing. Do not consume or answer messages.
+    const c=JSON.parse(fs.readFileSync(configFile(),'utf8'));
+    const secret=resolveSecret(c,process.env,root);
+    const transport=new LarkTransport({...c,projects:[]},secret);
+    const release=acquireAppLock(root,c.appId,c.domain);
+    let finish;
+    const done=new Promise(resolve=>{finish=resolve});
+    process.once('SIGINT',finish);process.once('SIGTERM',finish);
+    let timer;
+    try{
+      await transport.connect(()=>{});
+      console.log('Connected for initial event verification. Save the subscription in Lark now; press Ctrl-C when done (expires in 3 minutes).');
+      timer=setTimeout(finish,180000);
+      await done;
+    }finally{clearTimeout(timer);process.removeListener('SIGINT',finish);process.removeListener('SIGTERM',finish);try{await transport.close()}finally{release()}}
+    return;
+  }
   if(['bot:start','bot:stop','bot:status'].includes(cmd)){
     const c=JSON.parse(fs.readFileSync(configFile(),'utf8'));
     const dir=statePath(c.stateDir??'.state',root);
     let result;
-    if(cmd==='bot:status')result=botStatus(dir);
+    if(cmd==='bot:status'){
+      result=botStatus(dir);
+      if(fs.existsSync(dir)){
+        const stateFile=confinedPath(dir,'state.json');
+        if(fs.existsSync(stateFile)){
+          const state=JSON.parse(fs.readFileSync(stateFile,'utf8'));
+          const last=Object.values(state.jobs??{}).at(-1);
+          if(last)result.lastJob={status:last.status,errorCode:last.errorCode,receivedAt:last.receivedAt};
+        }
+      }
+    }
     else if(cmd==='bot:stop')result=await stopBackground(dir);
     else {
       const current=botStatus(dir);
@@ -65,10 +94,10 @@ async function main(){
     const c=JSON.parse(fs.readFileSync(configFile(),'utf8'));
     const dir=statePath(c.stateDir??'.state',root);
     const state=JSON.parse(fs.readFileSync(confinedPath(dir,'state.json'),'utf8'));
-    console.log(JSON.stringify({projectSessions:state.projectSessions??{},topics:Object.values(state.topics).map(t=>({key:t.key,status:t.status,turns:t.turns,handoffs:t.handoffs})),jobs:Object.values(state.jobs).map(({id,status})=>({id,status}))},null,2));
+    console.log(JSON.stringify({projectSessions:state.projectSessions??{},topics:Object.values(state.topics).map(t=>({key:t.key,status:t.status,turns:t.turns,handoffs:t.handoffs})),jobs:Object.values(state.jobs).map(({id,status,errorCode,receivedAt})=>({id,status,errorCode,receivedAt}))},null,2));
     return;
   }
-  if(!['start','doctor','login'].includes(cmd)){console.log('Usage: node src/cli.mjs init|credentials|discover|doctor|login|start|status|bot:start|bot:stop|bot:status [config.json]');return}
+  if(!['start','doctor','login'].includes(cmd)){console.log('Usage: node src/cli.mjs init|credentials|discover|event:verify|doctor|login|start|status|bot:start|bot:stop|bot:status [config.json]');return}
   const config=loadConfig(configFile());
   fs.mkdirSync(config.stateDir,{recursive:true,mode:0o700});
   if(cmd==='login'){
@@ -83,37 +112,43 @@ async function main(){
   }
   const transport=new LarkTransport(config,resolveSecret(config,process.env,root));
   if(cmd==='doctor'){
-    // Receive and inspect read-only API capabilities, no messages sent.
+    // REST-only inspection; never compete with the live receiver.
     try{
-      const identity=await transport.connect(()=>{});
+      const identity=await transport.identity();
       console.log('Bot authenticated: '+identity.name+' ('+identity.openId+')');
       for(const p of config.projects){
         const d=await transport.directory(p.chatId);
         const owner=d.roster.some(x=>!x.isBot&&x.id===p.ownerOpenId);
         const registered=d.entries.some(x=>x.botId===identity.openId&&x.ownerId===p.ownerOpenId);
         console.log(p.name+': directory '+d.entries.length+' valid entries; owner '+(owner?'found':'missing')+'; own registration '+(registered?'found':'missing'));
-        if(!owner||!registered)process.exitCode=1;
+        if(!owner){console.log('Owner missing: run discover for this group and confirm the correct owner.');process.exitCode=1}
+        if(!registered){const member=d.roster.find(x=>x.isBot&&x.id===identity.openId);console.log(member?'Bot announcement registration is missing or names do not match; use the exact group member names.':'Bot is not visible in the group roster; add it to the selected group or check permissions.');process.exitCode=1}
       }
     }finally{await transport.close()}return;
   }
-  const state=new State(config.stateDir);
+  let releaseAppLock,state;
+  try{
+    releaseAppLock=acquireAppLock(root,config.appId,config.domain);
+    state=new State(config.stateDir);
+  }catch(e){releaseAppLock?.();throw e}
   const identity={appId:config.appId,domain:config.domain,runtime:config.runtime.type,command:config.runtime.command,projects:config.projects.map(p=>({chatId:p.chatId,workspace:p.workspace,ownerOpenId:p.ownerOpenId})).sort((a,b)=>a.chatId.localeCompare(b.chatId))};
   const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
   const binding=digest({...identity,authMode:config.runtime.authMode});
   const legacyIsolated=config.runtime.authMode==='isolated'&&state.data.binding===digest(identity);
-  if(state.data.binding&&state.data.binding!==binding&&!legacyIsolated){state.close();throw Error('State binding changed; use a new stateDir rather than reusing sessions')}
+  if(state.data.binding&&state.data.binding!==binding&&!legacyIsolated){state.close();releaseAppLock();throw Error('State binding changed; use a new stateDir rather than reusing sessions')}
   state.data.binding=binding;state.save();
-  let bridge,control,stopping=false,reconcileTimer;
+  let bridge,control,connectPromise,stopping=false,reconcileTimer;
   const early=[];
   async function stop(){
     if(stopping)return;stopping=true;control?.stopping();clearInterval(reconcileTimer);
-    bridge?.cancel();await transport.close().catch(()=>{});await bridge?.drain();control?.close();state.close();
+    bridge?.cancel();await connectPromise?.catch(()=>{});await transport.close().catch(()=>{});await bridge?.drain();control?.close();state.close();releaseAppLock();
   }
   process.once('SIGINT',()=>void stop());process.once('SIGTERM',()=>void stop());
   try{
-    control=workerControl(config.stateDir,stop);
-    const bot=await transport.connect(m=>{if(stopping)return;if(!bridge){if(early.length<200)early.push(m);return}bridge.accept(m)});
-    if(stopping){await transport.close().catch(()=>{});return}
+    control=workerControl(config.stateDir,stop,{connectionState:()=>transport.connectionState()});
+    connectPromise=transport.connect(m=>{if(stopping)return;if(!bridge){if(early.length<200)early.push(m);return}bridge.accept(m)});
+    const bot=await connectPromise;
+    if(stopping)return;
     bridge=new Bridge({config,state,runtime:makeRuntime(config,config.stateDir),transport,botId:bot.openId});
     bridge.restore();for(const m of early)bridge.accept(m);
     void bridge.reconcilePending();reconcileTimer=setInterval(()=>void bridge.reconcilePending(),60000);reconcileTimer.unref();
@@ -121,4 +156,9 @@ async function main(){
     console.log('Lark Agent Bridge connected as '+bot.name);
   }catch(e){await stop();throw e}
 }
-main().catch(()=>{console.error('Bridge command failed. Check configuration, saved bot credential (npm run credentials), permissions, runtime login and local state lock.');process.exitCode=1});
+main().catch(e=>{
+  const message=String(e?.message??'');
+  const known=message.match(/^Lark API error (?:[0-9]+|missing response)$/)?.[0];
+  console.error(known??(message==='Lark app already has a receiver in this installation'?'This Bot already has a running receiver; stop the other instance first.':'Bridge command failed. Check configuration, saved bot credential, permissions, runtime login and local state lock.'));
+  process.exitCode=1;
+});

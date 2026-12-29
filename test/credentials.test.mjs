@@ -18,7 +18,8 @@ test('credential is saved once, private, scoped to app and domain, and rotated e
   const file=path.join(root,'.state/credentials/lark-cli_fixture_one.json');
   assert.equal(fs.statSync(file).mode&0o777,0o600);
   assert.equal(resolveSecret(config,{},root),fake);
-  assert.equal(resolveSecret(config,{LARK_APP_SECRET:'override'},root),'override');
+  assert.equal(resolveSecret(config,{LARK_APP_SECRET:'old-env'},root),fake);
+  assert.equal(resolveSecret({...config,appId:'cli_fixture_two'},{LARK_APP_SECRET:'fallback'},root),'fallback');
   assert.equal(storedSecret({...config,appId:'cli_fixture_two'},root),null);
   assert.equal(storedSecret({...config,domain:'https://open.feishu.cn'},root),null);
   assert.throws(()=>saveSecret(config,'new-key',{root}),/EEXIST/);
@@ -46,9 +47,15 @@ test('credentials CLI saves existing env once, then no input, does not expose ke
   const second=invoke(env);assert.equal(second.status,0,second.stderr);assert.match(second.stdout,/already saved/);
   assert.equal(resolveSecret(c,env),fake);
 });
-test('discovery outputs only local group/member names and IDs, without connecting websocket',async()=>{
+test('REST discovery validates pages and exposes only names and IDs without connecting websocket',async()=>{
   const rt=Object.create(LarkTransport.prototype);
-  rt.channel={listChats:async()=>[{id:'oc_test',name:'Test',extra:'private'}],getChatMembers:async id=>[{id:'ou_test',name:id,tenantKey:'private'}]};
-  assert.deepEqual(await rt.discover(),[{id:'oc_test',name:'Test'}]);
-  assert.deepEqual(await rt.discover('oc_test'),[{id:'ou_test',name:'oc_test'}]);
+  rt.channel={rawClient:{im:{v1:{
+    chat:{list:async ({params})=>params.page_token?{code:0,data:{items:[{chat_id:'oc_two',name:'Two'}],has_more:false}}:{code:0,data:{items:[{chat_id:'oc_one',name:'One',extra:'private'}],has_more:true,page_token:'p2'}}},
+    chatMembers:{get:async ({path})=>({code:0,data:{items:[{member_id:'ou_test',name:path.chat_id,tenant_key:'private'}]}})}
+  }},request:async()=>({code:0,bot:{open_id:'ou_bot',app_name:'Test Bot'}})}};
+  assert.deepEqual(await rt.identity(),{openId:'ou_bot',name:'Test Bot'});
+  assert.deepEqual(await rt.discover(),[{id:'oc_one',name:'One'},{id:'oc_two',name:'Two'}]);
+  assert.deepEqual(await rt.discover('oc_one'),[{id:'ou_test',name:'oc_one'}]);
+  rt.channel.rawClient.im.v1.chat.list=async()=>({code:999,data:{}});
+  await assert.rejects(rt.discover(),/Lark API error 999/);
 });

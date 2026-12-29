@@ -34,3 +34,14 @@ for(const authMode of ['existing','isolated'])test('generic command '+authMode+'
   const first=await rt.run(ctx);assert.equal(first.sessionId,'new');
   assert.equal((await rt.run({...ctx,sessionId:'new'})).result.kind,'answer');
 });
+
+test('Codex exposes the new session before a failing turn finishes',async t=>{
+  const dir=fs.mkdtempSync(path.join(testRoot,'failed-runtime-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const fake=path.join(dir,'codex'),id='12345678-1234-1234-1234-123456789abc';
+  fs.writeFileSync(fake,`#!/usr/bin/env node
+console.log(JSON.stringify({type:'thread.started',thread_id:${JSON.stringify(id)}}));
+process.exitCode=1;`,{mode:0o700});
+  const rt=makeRuntime({runtime:{type:'codex',command:fake,timeoutSeconds:5}},dir);
+  let captured;await assert.rejects(rt.run(ctx,{onSession:id=>{captured=id}}));
+  assert.equal(captured,id);
+});

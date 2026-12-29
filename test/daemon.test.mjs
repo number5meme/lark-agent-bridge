@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {setTimeout as delay} from 'node:timers/promises';
+import {State} from '../src/state.mjs';
 import {pathToFileURL} from 'node:url';
 import {projectRoot,confinedPath} from '../src/project-path.mjs';
-import {botStatus,launchBackground,stopBackground,clearDeadLock} from '../src/daemon.mjs';
+import {botStatus,launchBackground,stopBackground,clearDeadLock,workerControl,acquireAppLock} from '../src/daemon.mjs';
 const base=confinedPath(projectRoot,'.state/test-tmp');fs.mkdirSync(base,{recursive:true,mode:0o700});
 function fixture(t){const dir=fs.mkdtempSync(path.join(base,'daemon-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));return dir}
 test('background worker starts once and graceful stop preserves state',async t=>{
@@ -33,4 +35,25 @@ test('no killing unrelated or unverified process lock, remove only verified dead
   assert.equal(botStatus(dir).staleLock,true);
   assert.equal(clearDeadLock(dir),true);
   assert.equal(botStatus(dir).status,'stopped');
+});
+
+test('health state reflects WebSocket reconnecting and recovery while worker is alive',async t=>{
+ const dir=fixture(t),state=new State(dir);let connection='connected';
+ const control=workerControl(dir,()=>{}, {connectionState:()=>connection});
+ try{
+   control.ready();assert.equal(botStatus(dir).status,'ready');
+   connection='reconnecting';await delay(600);assert.equal(botStatus(dir).status,'reconnecting');
+   connection='failed';await delay(600);assert.equal(botStatus(dir).status,'disconnected');
+   connection='connected';await delay(600);assert.equal(botStatus(dir).status,'ready');
+ }finally{control.close();state.close()}
+});
+
+test('the same Lark app cannot start a second receiver in another state directory',t=>{
+ const dir=fixture(t),id='cli_test_app',domain='https://open.larksuite.com';
+ const release=acquireAppLock(dir,id,domain);
+ try{
+  assert.throws(()=>acquireAppLock(dir,id,domain),/already has a receiver/);
+  const other=acquireAppLock(dir,'cli_other_app',domain);other();
+ }finally{release()}
+ const next=acquireAppLock(dir,id,domain);next();
 });

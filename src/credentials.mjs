@@ -26,7 +26,7 @@ export function storedSecret(config,root=projectRoot){
   finally{if(fd!==undefined)fs.closeSync(fd)}
 }
 export function resolveSecret(config,env=process.env,root=projectRoot){
-  const secret=env.LARK_APP_SECRET?checkSecret(env.LARK_APP_SECRET):storedSecret(config,root);
+  const secret=storedSecret(config,root)??(env.LARK_APP_SECRET?checkSecret(env.LARK_APP_SECRET):null);
   if(!secret)throw Error('Bot credential not configured; run npm run credentials once.');
   return secret;
 }

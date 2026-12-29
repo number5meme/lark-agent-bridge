@@ -46,7 +46,7 @@ export function clearDeadLock(dir){
   if(!later||later.pid!==l.pid||later.stat.ino!==l.stat.ino||later.stat.mtimeMs!==l.stat.mtimeMs)return false;
   fs.unlinkSync(l.file);return true;
 }
-export function workerControl(dir,onStop){
+export function workerControl(dir,onStop,{connectionState}={}){
   const token=randomUUID(),pid=process.pid,startedAt=new Date().toISOString();
   let phase='starting',lastHeartbeat=0;
   const update=next=>{phase=next;lastHeartbeat=Date.now();write(dir,'bot-control.json',{pid,token,phase,startedAt,heartbeat:lastHeartbeat})};
@@ -54,6 +54,11 @@ export function workerControl(dir,onStop){
   let stopping=false;
   const poll=setInterval(()=>{
     try{
+      if(connectionState&&!stopping&&['ready','reconnecting','disconnected'].includes(phase)){
+        const connection=connectionState();
+        const next=connection==='connected'?'ready':(['connecting','reconnecting'].includes(connection)?'reconnecting':'disconnected');
+        if(next!==phase)update(next);
+      }
       if(Date.now()-lastHeartbeat>10000)update(phase);
       const q=json(dir,'bot-stop.json');
       if(q?.token===token&&!stopping){stopping=true;update('stopping');Promise.resolve(onStop()).catch(()=>console.error('Bot shutdown failed'))}
@@ -96,7 +101,7 @@ export async function launchBackground(dir,command,args,{cwd,env=process.env,tim
 export async function stopBackground(dir,{timeoutMs=30000}={}){
   const status=botStatus(dir);
   if(status.status==='stopped'){if(status.staleLock)clearDeadLock(dir);return botStatus(dir)}
-  if(!['starting','ready','stopping'].includes(status.status))return {...status,reason:'Cannot safely stop an unmanaged or unverified process; use its original terminal'};
+  if(!['starting','ready','reconnecting','disconnected','stopping'].includes(status.status))return {...status,reason:'Cannot safely stop an unmanaged or unverified process; use its original terminal'};
   const ctl=json(dir,'bot-control.json');
   if(ctl?.pid!==status.pid||typeof ctl.token!=='string')return botStatus(dir);
   write(dir,'bot-stop.json',{token:ctl.token});
@@ -108,4 +113,17 @@ export async function stopBackground(dir,{timeoutMs=30000}={}){
     if(now.pid!==status.pid)return {...now,reason:'A different process is now running'};
   }while(Date.now()<deadline);
   return {status:'stopping',pid:status.pid,reason:'Shutdown not yet confirmed'};
+}
+
+// A single Lark app must not create multiple WebSocket receivers, even when
+// this installation has several instance configs/state directories.
+export function acquireAppLock(root,appId,domain){
+  if(!/^cli_[A-Za-z0-9_-]{3,128}$/.test(appId)||!['https://open.larksuite.com','https://open.feishu.cn'].includes(domain))throw Error('Invalid app lock identity');
+  const dir=confinedPath(root,'.state/app-locks/'+(domain.includes('larksuite')?'lark':'feishu')+'-'+appId);
+  fs.mkdirSync(dir,{recursive:true,mode:0o700});
+  if(lock(dir))clearDeadLock(dir);
+  let fd;
+  try{fd=fs.openSync(confinedPath(dir,'bridge.lock'),'wx',0o600);fs.writeFileSync(fd,String(process.pid))}
+  catch(e){if(fd!==undefined){fs.closeSync(fd);remove(dir,'bridge.lock')}if(e.code==='EEXIST')throw Error('Lark app already has a receiver in this installation');throw e}
+  return ()=>{if(fd===undefined)return;fs.closeSync(fd);fd=undefined;remove(dir,'bridge.lock')};
 }

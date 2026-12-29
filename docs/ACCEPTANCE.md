@@ -18,3 +18,8 @@ Use an internal TEST topic group, consenting team members and read-only fixtures
 - [ ] Both apps' credentials and state remain untracked.
 
 Record actual event, message and session IDs privately; report only pass/fail and relevant sanitized evidence. Until the above is completed, live integration is unverified.
+
+- [ ] Run REST-only doctor while the Bot is online; no second WebSocket opens and subsequent Lark delivery still works.
+- [ ] Simulate a network disconnect and verify reconnecting/disconnected status followed by ready when recovered.
+- [ ] Verify a fresh runtime failure gives a fixed, non-sensitive failure reply and keeps the same worker session ID for later requests.
+- [ ] Stop and start the Bot without re-entering the App Secret. If the selected Agent supports scheduling, optional schedules must be disabled by default.
