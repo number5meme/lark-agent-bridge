@@ -4,6 +4,20 @@ Local, decentralized collaboration bridge for Lark/Feishu and independent Agent 
 
 **Version 0.1.0: local MVP.** Codex CLI and a generic executable adapter are implemented. The real two-bot Lark integration requires your tenant's app permissions and live acceptance test; offline tests do not establish that it has passed.
 
+## Install with your Agent / 让 Agent 帮你安装
+
+Have a local coding agent? Send it this instruction instead of configuring everything yourself:
+
+```text
+请阅读 https://github.com/number5meme/lark-agent-bridge/blob/main/docs/INSTALL.zh-CN.md ，
+在我的电脑上安装 Lark Agent Bridge，并引导我将自己的 Agent 接入指定的 Lark 项目群。
+请完成可自动执行的步骤，需要我登录、授权或输入凭证时再向我提问。
+```
+
+English: Ask your local agent to install [Lark Agent Bridge](https://github.com/number5meme/lark-agent-bridge), follow [the guided installation](docs/INSTALL.md), and connect your own bot to the chosen project group. Ask for my input only when identity, permissions, credentials or a decision are required.
+
+[中文 Agent 安装指引](docs/INSTALL.zh-CN.md) · [English installation guide](docs/INSTALL.md)
+
 ## Quick start
 
 Requires Node.js 22+, a trusted project topic group, a self-built Lark application, and an authenticated runtime. Clone this repository, then:

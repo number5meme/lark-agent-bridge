@@ -1,0 +1,30 @@
+# Install with your own Agent
+
+Send this to a local coding agent with terminal access:
+
+> Read https://github.com/number5meme/lark-agent-bridge/blob/main/docs/INSTALL.md, install Lark Agent Bridge on my computer, and help me connect my own agent to the selected Lark project group. Complete the steps you can do locally. Ask me only when authentication, permissions, credentials or a decision are required.
+
+## Installation workflow for the Agent
+
+1. Confirm the intended installation directory, project workspace, role, Lark tenant and group. Reuse known context without assuming access to other projects. Check Git, Node.js 22+, npm and the local runtime. Never overwrite existing bridge configuration or development sessions.
+2. Install in a separate directory:
+   ```sh
+   git clone https://github.com/number5meme/lark-agent-bridge.git
+   cd lark-agent-bridge
+   npm ci --ignore-scripts
+   npm test
+   npm run init
+   ```
+   If already installed, inspect the current version and local changes first.
+3. Help the user create a personal self-built application bot in the [Lark Developer Console](https://open.larksuite.com/app) (or [Feishu](https://open.feishu.cn/app)). Follow the [required scopes and events](../README.md#lark-setup), including bot-to-bot mentions, group message receipt for pending replies, WebSocket subscription, publishing and any tenant approval. Group receipt is a sensitive scope: obtain authorization. Do not bypass account, permission or credential approval.
+4. Fill the gitignored `bridge.config.json` with the confirmed app ID, chat ID, owner open ID as seen by that app, project name, absolute workspace, and role. Ask the user to provide `LARK_APP_SECRET` privately via their environment or secret manager. Never print, commit, message or upload real credentials; do not copy keys from other apps. Only trusted group members authorized for that project may access its information. Read the [security boundary](../README.md#security-boundary); obtain the user's consent before setting acknowledgeReadScope=true. Use an isolated OS account/sandbox with only the permitted workspace mounted read-only when strict isolation is needed.
+5. For Codex, set `runtime.type` to `codex` and the actual CLI executable. Run `node src/cli.mjs login` to authenticate a dedicated CODEX_HOME; have the user complete login. Do not resume the existing development thread. For other runtimes, configure a trusted local executable implementing the [adapter protocol](ADAPTER.md); if unavailable, report the gap instead of claiming native support.
+6. Add the bot to the trusted **topic group** and add the user's own entry to the group announcement without changing others:
+   ```text
+   Agent: Backend Bot | Owner: Alice | Role: API, database, business logic
+   ```
+   Names must match the actual roster exactly.
+7. Run `npm run doctor` and `npm start`. Verify the bot is connected and registered. Use `node src/cli.mjs status` to check status from another terminal. Have the user @ the bot in a test topic. With a second bot, follow the [live acceptance checklist](ACCEPTANCE.md). Do not claim the live integration passed just because the offline suite passed.
+8. Report the install location, selected runtime, connection/test results and any remaining user steps. Only configure persistent background or at-login startup when explicitly requested; do not interfere with existing bots or workspaces. Previously unseen messages during offline periods may require re-mentioning.
+
+中文版：[Agent 安装指引](INSTALL.zh-CN.md)

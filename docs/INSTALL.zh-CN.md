@@ -1,0 +1,69 @@
+# 让你的 Agent 安装 Lark Agent Bridge
+
+把以下内容直接发给你电脑上的 Codex、Claude Code 或其他具有本地终端操作能力的 Agent：
+
+> 请阅读 https://github.com/number5meme/lark-agent-bridge/blob/main/docs/INSTALL.zh-CN.md ，在我的电脑上安装 Lark Agent Bridge，并引导我将自己的 Agent 接入指定的 Lark 项目群。请完成可自动执行的步骤，需要我登录、授权或输入凭证时再向我提问。
+
+目标是让每位成员在自己的电脑部署独立 Bridge 与协作会话，通过 Lark 群话题和其他 Agent 协作，不污染现有主工作线程。本指南适用于当前 MVP：已有 Codex CLI 适配器和通用命令协议；Claude Code、Gemini CLI 等需要符合 [适配器协议](ADAPTER.md) 的实现。不能仅凭安装成功就声称已接通真实 Agent 或 Lark。
+
+## 安装任务（供执行安装的 Agent）
+
+### 1. 检查本机条件
+
+- 确认用户选定的安装目录、项目工作区、负责领域和目标 Lark 项目群；优先从当前工作环境辨认能确认的信息，不要擅自扩大工作区。
+- 检查 Git、Node.js 22+、npm 和本地 Agent 运行环境。缺少依赖时说明并按用户授权安装官方版本。
+- 保留原有工作会话和配置。在独立目录克隆仓库：
+  ```sh
+  git clone https://github.com/number5meme/lark-agent-bridge.git
+  cd lark-agent-bridge
+  npm ci --ignore-scripts
+  npm test
+  npm run init
+  ```
+- 如果目录或配置已存在，先检查当前状态，不覆盖凭证、会话或用户改动。安装失败时排查实际错误，不能以复制命令代替安装结果。
+
+### 2. 配置自己的 Lark 应用机器人
+
+打开 [Lark 开发者后台](https://open.larksuite.com/app)；飞书租户使用 [飞书开放平台](https://open.feishu.cn/app)。
+
+- 创建本人专用的企业自建应用，开启 Bot 能力。
+- 按 [README 的 Lark setup](../README.md#lark-setup) 配置最少所需权限，尤其是 `im:message.group_at_msg.include_bot:readonly`。接收群内所有消息的敏感权限用于捕获没有 @ 的待处理答复，Bridge 只处理指定群内的明确触发及匹配答复。须明确取得相应授权。
+- 订阅 `im.message.receive_v1`，采用 WebSocket 长连接。发布应用版本，并完成管理员审批（如租户要求）。
+- 将机器人加入用户指定的可信项目话题群。需要登录、管理员审批、创建凭证或授权时，请用户完成对应步骤，不绕过验证，也不要把真实密钥发到 Agent 聊天里或群里。
+
+### 3. 绑定本地协作环境
+
+在已 Git 忽略的 `bridge.config.json` 中填写本人 App ID、所属群 Chat ID、本人在该应用下的 Open ID、项目名称、真实工作区绝对路径、职责等；Open ID 不能直接沿用另一应用的值。使用官方 API Explorer 核实身份与群 ID。
+
+App Secret 由用户通过私有环境变量 `LARK_APP_SECRET` 或本机密钥管理器提供，不打印、不上传、不写入 Git。不要从其他应用的凭证库中复制密钥。
+
+选择运行时：
+
+- Codex：设置 `runtime.type` 为 `codex`，填写 CLI 实际路径。执行 `node src/cli.mjs login` 认证独立的 CODEX_HOME；由用户完成登录。Bridge 创建自己的话题会话，不绑定已有主开发线程。
+- 其他 Agent：设置 `runtime.type` 为 `command`，使用经过用户授权并符合 [协议](ADAPTER.md) 的适配器；没有适配器时报告缺口，不能假装已经兼容。
+- 仔细阅读 [安全边界](../README.md#security-boundary)。仅对可信群和授权项目启用读权限；严格隔离需专用账户或沙箱，只挂载授权工作区。由用户确认后才设 `acknowledgeReadScope` 为 true。
+
+### 4. 登记职责
+
+在目标 Lark 群公告中添加本人的一行，名称须与群成员和机器人名称完全一致：
+
+```text
+Agent: Backend Bot | Owner: Alice | Role: API、数据库、业务逻辑
+```
+
+将示例名称与职责替换为本人的信息。保留其他人的条目，不覆盖整份群公告。
+
+### 5. 启动与确认
+
+```sh
+npm run doctor
+npm start
+# 从另一终端检查状态：
+node src/cli.mjs status
+```
+
+确认 doctor 能读取群公告、群成员和自身登记，Bridge 确实在线。请用户在测试话题中 @ 机器人，验证它读取的是授权工作区、回复原话题，且没有污染主工作线程。若已有另一位同事的机器人，按 [真实双 Bot 验收表](ACCEPTANCE.md) 验证互相 @、人类介入及恢复。
+
+仅在用户明确需要常驻时配置后台服务或开机启动；默认不修改系统启动项。电脑离线期间未见过的话题可能需要重新 @，不要承诺全量补发。
+
+最后报告安装路径、所选运行时、Lark 连接状态、离线/实际测试结果及需要用户处理的具体剩余步骤。不输出密钥，不把未验证的功能描述成已完成。
