@@ -35,12 +35,22 @@ npm run discover       # list groups the bot has joined
 # Complete project settings in bridge.config.json.
 npm run doctor
 # No separate Agent login if already authenticated.
-npm start
+npm run bot:start
 ```
 
 The App Secret is stored once in a private, gitignored file under `.state/credentials/`, scoped to the app and Lark/Feishu domain. Discovery, doctor, startup and reconnect reuse it automatically. Run `npm run credentials -- --replace` only to rotate the key. For secret-manager deployments, `LARK_APP_SECRET` still overrides the stored value; explicitly running the credentials command with that variable imports it once. Do not send the secret to chat. The file is protected by local permissions, not encryption.
 
-`doctor` connects to Lark and reads the configured groups' announcement/roster; it does not send messages. `node src/cli.mjs status` reports local task state. Stop the bridge with Ctrl-C. Use a dedicated app per teammate; one process can serve several configured chats for that app. If an unclean shutdown leaves `.state/bridge.lock`, confirm the recorded PID is not running before removing only the lock. Do not delete state to fix an uncertain send.
+`doctor` connects to Lark and reads the configured groups' announcement/roster; it does not send messages. `node src/cli.mjs status` reports local task state. Use the controls below; Ctrl-C stops a foreground `npm start` run. Use a dedicated app per teammate; one process can serve several configured chats for that app. If an unclean shutdown leaves `.state/bridge.lock`, confirm the recorded PID is not running before removing only the lock. Do not delete state to fix an uncertain send.
+
+### Control from your Agent conversation
+
+After installation, tell the local Agent “启动 Bot”, “停止 Bot”, or “查看 Bot 状态”. The Agent runs the corresponding command from this repository:
+
+- `npm run bot:start`: start the receiver as a detached background process and wait for confirmed initial connection.
+- `npm run bot:stop`: request graceful stop without deleting credentials, queues or sessions.
+- `npm run bot:status`: inspect the local process heartbeat and lifecycle state.
+
+No terminal window or additional authentication is needed after the first credential setup. The machine must remain awake and connected. `npm start` is still available for foreground debugging. Background logs and controls stay in the project state directory; no system service or login item is installed. If the local Agent host does not permit detached processes, launch from a normal local terminal. During an outage, new unseen Lark topics may need to be mentioned again. The Agent must distinguish a running process from independently verified Lark connectivity.
 
 ### Local installation layout
 

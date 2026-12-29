@@ -25,7 +25,7 @@ Send this to a local coding agent with terminal access:
    Agent: Backend Bot | Owner: Alice | Role: API, database, business logic
    ```
    Names must match the actual roster exactly.
-7. Run `npm run doctor` and `npm start`. Verify the bot is connected and registered. Use `node src/cli.mjs status` to check status from another terminal. Have the user @ the bot in a test topic. With a second bot, follow the [live acceptance checklist](ACCEPTANCE.md). Do not claim the live integration passed just because the offline suite passed.
-8. Report the install location, selected runtime, connection/test results and any remaining user steps. Only configure persistent background or at-login startup when explicitly requested; do not interfere with existing bots or workspaces. Previously unseen messages during offline periods may require re-mentioning.
+7. Run `npm run doctor` and `npm run bot:start`. Verify the bot is connected and registered. Use `node src/cli.mjs status` to check status from another terminal. Have the user @ the bot in a test topic. With a second bot, follow the [live acceptance checklist](ACCEPTANCE.md). Do not claim the live integration passed just because the offline suite passed.
+8. Report the install location, selected runtime, connection/test results and any remaining user steps. After onboarding, respond to explicit local user requests to start/stop/check the Bot with `npm run bot:start`, `npm run bot:stop`, and `npm run bot:status`; verify returned state. These commands reuse the saved credential; no repeated pasting. The detached receiver stays in the project directory, and does not create system startup services. Only configure at-login startup when explicitly requested; do not interfere with existing bots or workspaces. Previously unseen messages during offline periods may require re-mentioning.
 
 中文版：[Agent 安装指引](INSTALL.zh-CN.md)

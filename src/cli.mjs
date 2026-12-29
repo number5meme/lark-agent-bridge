@@ -9,6 +9,7 @@ import {configPath,statePath,confinedPath} from './project-path.mjs';
 import {State} from './state.mjs';
 import {Bridge} from './bridge.mjs';
 import {LarkTransport} from './lark.mjs';
+import {botStatus,launchBackground,stopBackground,workerControl} from './daemon.mjs';
 import {makeRuntime} from './runtime.mjs';
 process.umask(0o077);
 const [cmd='help',...args]=process.argv.slice(2);
@@ -39,6 +40,27 @@ async function main(){
     finally{await transport.close()}
     return;
   }
+  if(['bot:start','bot:stop','bot:status'].includes(cmd)){
+    const c=JSON.parse(fs.readFileSync(configFile(),'utf8'));
+    const dir=statePath(c.stateDir??'.state',root);
+    let result;
+    if(cmd==='bot:status')result=botStatus(dir);
+    else if(cmd==='bot:stop')result=await stopBackground(dir);
+    else {
+      const current=botStatus(dir);
+      if(current.status==='ready')result=current;
+      else {
+        const config=loadConfig(configFile());
+        try{resolveSecret(config,process.env,root)}catch{
+          console.error('Bot credential missing or invalid. Run npm run credentials once in a local terminal; do not paste the key in chat.');process.exitCode=1;return;
+        }
+        result=await launchBackground(dir,process.execPath,[fileURLToPath(import.meta.url),'start',configFile()],{cwd:root});
+      }
+    }
+    console.log(JSON.stringify(result,null,2));
+    if(cmd==='bot:start'&&result.status!=='ready'||cmd==='bot:stop'&&result.status!=='stopped'||cmd==='bot:status'&&result.status==='unknown')process.exitCode=1;
+    return;
+  }
   if(cmd==='status'){
     const c=JSON.parse(fs.readFileSync(configFile(),'utf8'));
     const dir=statePath(c.stateDir??'.state',root);
@@ -46,7 +68,7 @@ async function main(){
     console.log(JSON.stringify({projectSessions:state.projectSessions??{},topics:Object.values(state.topics).map(t=>({key:t.key,status:t.status,turns:t.turns,handoffs:t.handoffs})),jobs:Object.values(state.jobs).map(({id,status})=>({id,status}))},null,2));
     return;
   }
-  if(!['start','doctor','login'].includes(cmd)){console.log('Usage: node src/cli.mjs init|credentials|discover|doctor|login|start|status [config.json]');return}
+  if(!['start','doctor','login'].includes(cmd)){console.log('Usage: node src/cli.mjs init|credentials|discover|doctor|login|start|status|bot:start|bot:stop|bot:status [config.json]');return}
   const config=loadConfig(configFile());
   fs.mkdirSync(config.stateDir,{recursive:true,mode:0o700});
   if(cmd==='login'){
@@ -81,18 +103,21 @@ async function main(){
   const legacyIsolated=config.runtime.authMode==='isolated'&&state.data.binding===digest(identity);
   if(state.data.binding&&state.data.binding!==binding&&!legacyIsolated){state.close();throw Error('State binding changed; use a new stateDir rather than reusing sessions')}
   state.data.binding=binding;state.save();
-  let bridge,stopping=false,reconcileTimer;
+  let bridge,control,stopping=false,reconcileTimer;
   const early=[];
   async function stop(){
-    if(stopping)return;stopping=true;clearInterval(reconcileTimer);
-    bridge?.cancel();await transport.close().catch(()=>{});await bridge?.drain();state.close();
+    if(stopping)return;stopping=true;control?.stopping();clearInterval(reconcileTimer);
+    bridge?.cancel();await transport.close().catch(()=>{});await bridge?.drain();control?.close();state.close();
   }
   process.once('SIGINT',()=>void stop());process.once('SIGTERM',()=>void stop());
   try{
+    control=workerControl(config.stateDir,stop);
     const bot=await transport.connect(m=>{if(stopping)return;if(!bridge){if(early.length<200)early.push(m);return}bridge.accept(m)});
+    if(stopping){await transport.close().catch(()=>{});return}
     bridge=new Bridge({config,state,runtime:makeRuntime(config,config.stateDir),transport,botId:bot.openId});
     bridge.restore();for(const m of early)bridge.accept(m);
     void bridge.reconcilePending();reconcileTimer=setInterval(()=>void bridge.reconcilePending(),60000);reconcileTimer.unref();
+    control.ready();
     console.log('Lark Agent Bridge connected as '+bot.name);
   }catch(e){await stop();throw e}
 }
