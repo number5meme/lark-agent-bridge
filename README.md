@@ -11,10 +11,10 @@ Have a local coding agent? Send it this instruction instead of configuring every
 ```text
 请阅读 https://github.com/number5meme/lark-agent-bridge/blob/main/docs/INSTALL.zh-CN.md ，
 在我的电脑上安装 Lark Agent Bridge，并引导我将自己的 Agent 接入指定的 Lark 项目群。
-请完成可自动执行的步骤，需要我登录、授权或输入凭证时再向我提问。
+请先询问我要接入的 Lark 群名（不用让我查 Chat ID），并完成可自动执行的步骤；需要我登录、授权或输入凭证时再向我提问。
 ```
 
-English: Ask your local agent to install [Lark Agent Bridge](https://github.com/number5meme/lark-agent-bridge), follow [the guided installation](docs/INSTALL.md), and connect your own bot to the chosen project group. Ask for my input only when identity, permissions, credentials or a decision are required.
+English: Ask your local agent to install [Lark Agent Bridge](https://github.com/number5meme/lark-agent-bridge), follow [the guided installation](docs/INSTALL.md), and connect your own bot to the chosen project group. Ask which group by name first; discover the Chat ID yourself. Ask for my input only when identity, permissions, credentials or a decision are required.
 
 [中文 Agent 安装指引](docs/INSTALL.zh-CN.md) · [English installation guide](docs/INSTALL.md)
 
