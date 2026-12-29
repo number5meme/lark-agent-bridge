@@ -43,7 +43,7 @@ async function main(){
     const c=JSON.parse(fs.readFileSync(configFile(),'utf8'));
     const dir=statePath(c.stateDir??'.state',root);
     const state=JSON.parse(fs.readFileSync(confinedPath(dir,'state.json'),'utf8'));
-    console.log(JSON.stringify({topics:Object.values(state.topics).map(t=>({key:t.key,status:t.status,turns:t.turns,handoffs:t.handoffs})),jobs:Object.values(state.jobs).map(({id,status})=>({id,status}))},null,2));
+    console.log(JSON.stringify({projectSessions:state.projectSessions??{},topics:Object.values(state.topics).map(t=>({key:t.key,status:t.status,turns:t.turns,handoffs:t.handoffs})),jobs:Object.values(state.jobs).map(({id,status})=>({id,status}))},null,2));
     return;
   }
   if(!['start','doctor','login'].includes(cmd)){console.log('Usage: node src/cli.mjs init|credentials|discover|doctor|login|start|status [config.json]');return}

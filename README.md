@@ -85,13 +85,13 @@ Names must match the Lark group roster exactly; duplicate names are rejected ins
 - The runtime examines only the assigned project and returns one structured result: answer, ask_agent, ask_human.
 - Answers reply to the source request; an escalation mentions the verified local owner; a handoff mentions a registered bot. Free-text generated mentions are not interpreted as platform mentions.
 - A matching owner reply in the same topic or a matched bot reply resumes the same bridge-created collaboration session. Prefer replying to the exact question to avoid ambiguity.
-- Each topic has its own runtime session, created by the bridge. It never resumes an existing development thread or accepts session IDs supplied by chat messages.
+- Each configured project group has one persistent runtime session created by the bridge. Topics retain separate routing, pending decisions, and turn limits; messages are processed sequentially. Other project groups use different sessions. Upgrading adopts the first prior bridge-owned session for that group, without deleting history. It never resumes an existing development thread or accepts session IDs supplied by chat messages.
 - Persistent queued jobs and pending questions survive restart. Uncertain running/sending jobs are not silently repeated. Known pending topics are reconciled against recent history periodically; complete recovery of previously unseen offline topics is not yet guaranteed. If needed re-@ the bot after it returns online.
 - Each local instance serializes execution; configured per-topic turn/handoff limits prevent unbounded back-and-forth.
 
 ## Runtime adapters
 
-**Codex**: specify the absolute CLI executable or command in PATH. The bridge creates a fresh session per topic, uses structured outputs and a read-only sandbox without interactive escalation. It uses the ordinary Codex authentication by default; check with `codex login status` (using the selected executable) and log in only if not already authenticated. For optional isolation, set `runtime.authMode: "isolated"` and run `node src/cli.mjs login`; the dedicated CODEX_HOME lives in `.state/codex-home/`. Do not change authentication modes for active state; use a new state directory or keep the previous mode (`isolated` for older versions). On macOS ChatGPT may already include a CLI; use that executable if available.
+**Codex**: specify the absolute CLI executable or command in PATH. The bridge creates and reuses one dedicated session per configured project group, uses structured outputs and a read-only sandbox without interactive escalation. It uses the ordinary Codex authentication by default; check with `codex login status` (using the selected executable) and log in only if not already authenticated. For optional isolation, set `runtime.authMode: "isolated"` and run `node src/cli.mjs login`; the dedicated CODEX_HOME lives in `.state/codex-home/`. Do not change authentication modes for active state; use a new state directory or keep the previous mode (`isolated` for older versions). On macOS ChatGPT may already include a CLI; use that executable if available.
 
 **Generic command**: set `runtime.type` to `command`, `runtime.command` to the executable and optional `runtime.args` to an array of fixed arguments. Your independently trusted adapter must implement the [protocol](docs/ADAPTER.md). Claude Code/OpenCode/Gemini CLI adapters may follow this protocol; they are not shipped as native adapters yet.
 
@@ -108,7 +108,7 @@ npm test
 npm run doctor
 ```
 
-Offline tests verify topic separation, repeat delivery, actual sender checks, human escalation, Agent handoff, wait/resume, uncertain sends, restart and directory parsing. Live acceptance is separately required: two Bot identities, actual @ event, topic history, human reply without @, final answer, and reconnect. See [acceptance checklist](docs/ACCEPTANCE.md).
+Offline tests verify same-project session reuse, separate project sessions and topic routing, repeat delivery, actual sender checks, human escalation, Agent handoff, wait/resume, uncertain sends, restart and directory parsing. Live acceptance is separately required: two Bot identities, actual @ event, topic history, human reply without @, final answer, and reconnect. See [acceptance checklist](docs/ACCEPTANCE.md).
 
 ## References
 

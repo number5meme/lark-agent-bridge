@@ -9,7 +9,7 @@ Use an internal TEST topic group, consenting team members and read-only fixtures
 - [ ] Wrong owner reply and unrelated messages do not resume.
 - [ ] Owner answers the question without @ in topic; B resumes the same isolated session and replies to A's original request.
 - [ ] A receives the final bot reply and can complete its pending request.
-- [ ] Separate topics and projects never share a session ID.
+- [ ] Different topics in the same project group reuse its dedicated session; different project groups never share one. Replies return to the original topics.
 - [ ] No turn appears in an existing development thread.
 - [ ] Redelivered message ID does not execute again.
 - [ ] Kill/restart while waiting for owner, verify pending survives and known-topic history reconciles a missed owner reply.

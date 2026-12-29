@@ -14,6 +14,6 @@ Output:
 {"sessionId":"adapter-owned-session-id","result":{"kind":"answer","text":"Verified result and source","target":""}}
 ```
 
-For kind=ask_agent, target is an exact registered bot name. ask_human always goes to the locally configured project owner. Each adapter must create a new independent collaboration session when sessionId is null and resume only that session when it is non-null. The bridge rejects a changed ID on resume. The adapter must enforce read-only access, protect secrets, and terminate on cancellation; stderr is not forwarded to Lark. Non-zero exit, invalid JSON or timeout fail closed. No generic shell or arbitrary code initiated by chat messages.
+For kind=ask_agent, target is an exact registered bot name. ask_human always goes to the locally configured project owner. Each adapter must create a new independent collaboration session for the project group when sessionId is null and resume only that session when it is non-null. The same project session handles multiple topics; the bridge supplies current-topic context and routes replies independently. The bridge rejects a changed ID on resume. The adapter must enforce read-only access, protect secrets, and terminate on cancellation; stderr is not forwarded to Lark. Non-zero exit, invalid JSON or timeout fail closed. No generic shell or arbitrary code initiated by chat messages.
 
 No claim that the generic command wrapper automatically enforces the adapter's internal filesystem or network permissions: deploy the adapter in an appropriately isolated environment.

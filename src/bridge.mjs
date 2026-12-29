@@ -6,6 +6,19 @@ export class Bridge {
   constructor({config,state,runtime,transport,botId}){
     Object.assign(this,{config,state,runtime,transport,botId});
     this.projects=new Map(config.projects.map(p=>[p.chatId,p]));
+    // One bridge-owned worker session per configured project group.
+    this.state.data.projectSessions??={};
+    const sessions=this.state.data.projectSessions;
+    for(const p of config.projects){
+      // Adopt the first already-created worker from the previous per-topic format.
+      // Never adopt a primary development session or one supplied in a message.
+      if(!sessions[p.chatId]){
+        const prior=Object.values(this.state.data.topics).find(t=>t.chatId===p.chatId&&t.sessionId);
+        if(prior)sessions[p.chatId]=prior.sessionId;
+      }
+    }
+    if(new Set(Object.values(sessions)).size!==Object.keys(sessions).length)throw Error('Worker session shared across different project groups');
+    this.state.save();
     this.tail=Promise.resolve();this.active=null;
   }
   topicFor(m){return Object.values(this.state.data.topics).find(t=>sameTopic(t,m))}
@@ -53,9 +66,13 @@ export class Bridge {
       const owner=roster.find(x=>!x.isBot&&x.id===p.ownerOpenId);
       if(!owner?.name)throw Error('Configured owner not present in group');
       const history=await this.transport.history(t.threadId);
-      // The only runtime sessions available are created by this bridge for this topic.
-      const out=await this.runtime.run({project:p,message:m,history,directory:entries.map(({name,owner,role})=>({name,owner,role})),pending:pending?{kind:pending.kind,question:pending.question}:null,sessionId:t.sessionId},{signal:this.active.signal});
+      // Lark topic state remains independent; only the project's worker session is shared.
+      const out=await this.runtime.run({project:p,message:m,history,directory:entries.map(({name,owner,role})=>({name,owner,role})),pending:pending?{kind:pending.kind,question:pending.question}:null,sessionId:this.state.data.projectSessions[t.chatId]??null},{signal:this.active.signal});
+      const existing=this.state.data.projectSessions[t.chatId];
+      if(!out.sessionId||(existing&&out.sessionId!==existing)||Object.entries(this.state.data.projectSessions).some(([key,id])=>key!==t.chatId&&id===out.sessionId))throw Error('Unexpected worker session');
+      this.state.data.projectSessions[t.chatId]=out.sessionId;
       t.sessionId=out.sessionId;
+      this.state.save();
       let {kind:action,text,target:name}=out.result;
       if(!safeOutput(text))throw Error('Secret-pattern output suppressed');
       let target=null;

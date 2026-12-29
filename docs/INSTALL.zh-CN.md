@@ -54,7 +54,7 @@ npm run discover -- --chat=oc_...
 选择运行时：
 
 - 默认复用所选 Agent 已有认证（`runtime.authMode: "existing"`），不要求重新登录，不强制选择 Codex。
-- Codex：设置 `runtime.type` 为 `codex`，填写已有 CLI 实际路径，检查该 CLI 的 `login status`；只有未登录才请用户认证。Bridge 创建自己的话题会话，不绑定已有主开发线程。
+- Codex：设置 `runtime.type` 为 `codex`，填写已有 CLI 实际路径，检查该 CLI 的 `login status`；只有未登录才请用户认证。Bridge 为每个项目群固定一个协作会话，各 Lark 话题仍独立回复，不绑定已有主开发线程。升级时自动复用该群之前创建的第一个 Bridge 会话。
 - 其他 Agent：设置 `runtime.type` 为 `command`，使用经过用户授权并符合 [协议](ADAPTER.md) 的适配器；没有适配器时报告缺口，不能假装已经兼容。
 - 只有明确需要独立配置及凭证时，才设 `runtime.authMode: "isolated"`。Codex 此时通过 `node src/cli.mjs login` 认证项目内专用目录；旧版已有协作状态须保留原隔离模式或使用新的状态目录，不能混用会话。
 - 仔细阅读 [安全边界](../README.md#security-boundary)。仅对可信群和授权项目启用读权限；严格隔离需专用账户或沙箱，只挂载授权工作区。由用户确认后才设 `acknowledgeReadScope` 为 true。
