@@ -60,6 +60,29 @@ The update runner only fetches the fixed public `number5meme/lark-agent-bridge` 
 
 Older installed versions do not recognize this command. Upgrade them once through the local Agent: check the clean checkout, wait for the current task to finish, stop the Bot, `git pull --ff-only` from the verified official main, run `npm ci --ignore-scripts --cache .state/npm-cache --no-audit --no-fund` and `npm test`, then start it and verify status. Preserve local config and credentials (do not reinitialize). After that, users can request future updates through Lark instead of updating each computer manually.
 
+### Keep the installation thread as the local management thread
+
+Install from a dedicated local Agent thread, not the primary development thread or the Bot's collaboration thread. After setup, bind that installation thread once:
+
+```sh
+npm run management:bind
+npm run management:pending
+```
+
+For a Codex installer, the binding uses the native `CODEX_THREAD_ID` provided by the executor and verifies the exact thread metadata through the local App Server (no new login). If that ID is not available, ask the owner to identify and explicitly confirm the installation thread, then pass `--thread=<native UUID>` locally. If the worker is not Codex but the installer is, provide the existing CLI with `--codex=<path>`. Other installer hosts may use `--manual` (local pending queue only; native automatic thread delivery is not implemented for those hosts). **Ask the user to keep and preferably pin the installation thread; do not delete or archive it.** If it is lost, explicitly rebind from a new chosen management thread using `npm run management:bind -- --replace`. Bound and previously bound Codex management threads are excluded from every Bot's project-thread context, even in whole-workspace mode.
+
+After a successful update, the restarted receiver compares the local versioned `capabilities.json` manifest against existing local configuration and the recorded decisions in the project-local management state. Only genuinely new/undecided optional permissions are offered; bug fixes and repeated updates do not repeatedly ask. New permissions remain off until the local owner explicitly authorizes them. For the built-in thread-context capability, the owner may leave it off, authorize selected threads, or authorize the whole workspace. The install Agent should show the pending choices and apply the selected configuration only after a direct local user reply, then record the decision:
+
+```sh
+npm run management:decide -- --chat=oc_... --capability=project-thread-context --decision=declined
+# Or after the explicitly authorized local configuration is enabled:
+npm run management:decide -- --chat=oc_... --capability=project-thread-context --decision=enabled
+```
+
+A Lark update request is not permission to enable a feature. The optional Codex notifier tries a single native automation turn in the exact idle bound installation thread, using only the trusted manifest and asking the user a question. It never overrides the thread's settings, resumes another thread, or accepts a tool approval. This is a normal native Agent turn, not direct editing of history. If the desktop already owns the writer, the thread is missing, or delivery cannot be confirmed, keep the pending queue; retry only a known not-started notification, never an uncertain one. On macOS a one-time local system notification can direct the user back to the installation thread; other hosts can always inspect `management:pending` locally. No extra persistent service is launched. Existing deployments need a one-time local binding if none was recorded.
+
+Maintainers: only include a capability needing explicit authorization in the manifest; retain its ID across normal fixes and increment `permissionRevision` only for a new permission decision. The capability implementation itself must default new access off. The manifest and decision record are not a replacement for runtime enforcement.
+
 ### Local installation layout
 
 ```text

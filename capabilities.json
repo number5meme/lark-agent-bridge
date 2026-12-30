@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "capabilities": [
+    {
+      "id": "project-thread-context",
+      "permissionRevision": 1,
+      "title": "读取其他项目线程的上下文",
+      "description": "允许 Bot 为指定可信 Lark 群，从授权的其他 Codex 线程提取业务决策和进度摘要；不修改原线程，不转发原始聊天记录。",
+      "choices": ["暂不开启", "指定线程（不限数量）", "整个当前工作区"],
+      "appliesTo": "codex-existing",
+      "recognizeExisting": true
+    }
+  ]
+}

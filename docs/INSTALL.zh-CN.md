@@ -4,7 +4,7 @@
 
 > 请阅读 https://github.com/number5meme/lark-agent-bridge/blob/main/docs/INSTALL.zh-CN.md ，在我的电脑上安装 Lark Agent Bridge，并引导我将自己的 Agent 接入指定的 Lark 项目群。请完成可自动执行的步骤，需要我登录、授权或输入凭证时再向我提问。
 
-目标是让每位成员在自己的电脑部署独立 Bridge 与协作会话，通过 Lark 群话题和其他 Agent 协作，不污染现有主工作线程。本指南适用于当前 MVP：已有 Codex CLI 适配器和通用命令协议；Claude Code、OpenCode、Gemini CLI 等需要符合 [适配器协议](ADAPTER.md) 的实现。不能仅凭安装成功就声称已接通真实 Agent 或 Lark。
+目标是让每位成员在自己的电脑部署独立 Bridge 与协作会话，通过 Lark 群话题和其他 Agent 协作，不污染现有主工作线程。请在一个独立的本地安装对话中执行此安装，而不是主开发线程或 Bot 协作线程。本指南适用于当前 MVP：已有 Codex CLI 适配器和通用命令协议；Claude Code、OpenCode、Gemini CLI 等需要符合 [适配器协议](ADAPTER.md) 的实现。不能仅凭安装成功就声称已接通真实 Agent 或 Lark。
 
 ## 安装任务（供执行安装的 Agent）
 
@@ -76,7 +76,22 @@ Agent: Backend Bot | Owner: Alice | Role: API、数据库、业务逻辑
 
 将示例名称与职责替换为本人的信息。保留其他人的条目，不覆盖整份群公告。
 
-### 5. 启动与确认
+### 5. 绑定安装/管理线程
+
+经用户同意，将当前独立安装线程绑定为后续更新的本地管理入口：
+
+```sh
+npm run management:bind
+npm run management:pending
+```
+
+Codex 默认通过当前执行环境的 `CODEX_THREAD_ID` 获取原线程并验证元数据，不索要新登录；若缺少线程 ID，先由用户明确确认原安装线程，再在本地使用 `--thread=<原线程 UUID>`，不可猜测。如果安装 Agent 是 Codex 但 Bot worker 不是，可传入现有 CLI 的 `--codex=<路径>`；其他 Agent 可用 `--manual` 保留待确认事项（暂未实现其原生线程主动通知）。不要把业务主线程、已授权开发线程或 Bot 协作线程绑定为管理线程。
+
+**安装成功后务必明确提示用户：请保留并置顶原安装/管理线程，不要删除或归档；后续更新与新能力授权会在这里处理。** 若用户确实更换管理线程，在新的独立线程经确认后运行 `npm run management:bind -- --replace`，不删除旧会话。
+
+对 `management:pending` 中真正需要用户确认的新能力，向用户说明具体权限和可选范围。默认关闭；只在用户直接选择后修改本地对应配置，并用 `npm run management:decide -- --chat=oc_... --capability=project-thread-context --decision=enabled`（实际已启用后）或 `--decision=declined` 记录决定。群内 @Bot 更新代码不代表允许新权限。普通修复不询问，已决定的能力不重复询问。更新后 Codex 会尝试在原管理线程发起通知，忙碌/无法确认时保留待确认队列（macOS 可提示本地通知）；不改变原线程模型、沙箱或权限，不另外新建会话。管理线程不进入 Bot 可读的项目对话范围。原已有版本升级后尚未绑定的，仅需在原安装线程执行一次绑定。
+
+### 6. 启动与确认
 
 ```sh
 npm run doctor

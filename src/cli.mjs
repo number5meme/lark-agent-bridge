@@ -12,6 +12,7 @@ import {LarkTransport} from './lark.mjs';
 import {botStatus,launchBackground,stopBackground,workerControl,acquireAppLock} from './daemon.mjs';
 import {makeRuntime} from './runtime.mjs';
 import {launchUpdate} from './self-update.mjs';
+import {bindManagement,managementPending,decideCapability,notifyCapabilities,managementThreadIds} from './management.mjs';
 process.umask(0o077);
 const [cmd='help',...args]=process.argv.slice(2);
 const flags=args.filter(x=>x.startsWith('--'));
@@ -98,16 +99,29 @@ async function main(){
     console.log(JSON.stringify({projectSessions:state.projectSessions??{},topics:Object.values(state.topics).map(t=>({key:t.key,status:t.status,turns:t.turns,handoffs:t.handoffs})),jobs:Object.values(state.jobs).map(({id,status,errorCode,receivedAt})=>({id,status,errorCode,receivedAt}))},null,2));
     return;
   }
-  if(!['start','doctor','login','threads'].includes(cmd)){console.log('Usage: node src/cli.mjs init|credentials|discover|event:verify|doctor|login|threads|start|status|bot:start|bot:stop|bot:status [config.json]');return}
+  if(!['start','doctor','login','threads','management:bind','management:pending','management:decide'].includes(cmd)){console.log('Usage: node src/cli.mjs init|credentials|discover|event:verify|doctor|login|threads|management:bind|management:pending|management:decide|start|status|bot:start|bot:stop|bot:status [config.json]');return}
   const config=loadConfig(configFile());
   fs.mkdirSync(config.stateDir,{recursive:true,mode:0o700});
+  const stateFile=confinedPath(config.stateDir,'state.json');
+  const workerIds=()=>{
+    const s=fs.existsSync(stateFile)?JSON.parse(fs.readFileSync(stateFile,'utf8')):{};
+    return [...Object.values(s.projectSessions??{}),...(s.retiredContextSessions??[]),...Object.values(s.topics??{}).map(t=>t.sessionId)].filter(Boolean);
+  };
+  const flag=name=>flags.find(x=>x.startsWith('--'+name+'='))?.slice(name.length+3);
+  if(cmd==='management:bind'){
+    const result=await bindManagement(config,{threadId:flag('thread'),command:flag('codex'),manual:flags.includes('--manual'),replace:flags.includes('--replace'),threadLabel:flag('label'),excluded:workerIds(),root});
+    console.log(JSON.stringify(result,null,2));return;
+  }
+  if(cmd==='management:pending'){console.log(JSON.stringify(managementPending(config,root),null,2));return}
+  if(cmd==='management:decide'){
+    const chosen=chatId??(config.projects.length===1?config.projects[0].chatId:null);
+    console.log(JSON.stringify(decideCapability(config,{chatId:chosen,capability:flag('capability'),decision:flag('decision')},root),null,2));return;
+  }
   if(cmd==='threads'){
     if(config.runtime.type!=='codex'||config.runtime.authMode==='isolated')throw Error('Thread discovery requires existing Codex authentication');
     const project=chatId?config.projects.find(p=>p.chatId===chatId):config.projects.length===1?config.projects[0]:null;
     if(!project)throw Error('Select one configured project with --chat');
-    const stateFile=confinedPath(config.stateDir,'state.json');
-    const state=fs.existsSync(stateFile)?JSON.parse(fs.readFileSync(stateFile,'utf8')):{};
-    const excluded=[...Object.values(state.projectSessions??{}),...(state.retiredContextSessions??[]),...Object.values(state.topics??{}).map(t=>t.sessionId)].filter(Boolean);
+    const excluded=[...workerIds(),...managementThreadIds(config.stateDir)];
     const rt=makeRuntime(config,config.stateDir);
     const explicit=flags.find(x=>x.startsWith('--thread='))?.slice(9);
     if(explicit){console.log(JSON.stringify(await rt.inspectThread(project.workspace,explicit,excluded),null,2));return}
@@ -152,10 +166,10 @@ async function main(){
   const legacyIsolated=config.runtime.authMode==='isolated'&&state.data.binding===digest(identity);
   if(state.data.binding&&state.data.binding!==binding&&!legacyIsolated){state.close();releaseAppLock();throw Error('State binding changed; use a new stateDir rather than reusing sessions')}
   state.data.binding=binding;state.save();
-  let bridge,control,connectPromise,stopping=false,reconcileTimer;
+  let bridge,control,connectPromise,stopping=false,reconcileTimer,managementTimer,notifying=false;
   const early=[];
   async function stop({drainCurrent=false}={}){
-    if(stopping)return;stopping=true;control?.stopping();clearInterval(reconcileTimer);
+    if(stopping)return;stopping=true;control?.stopping();clearInterval(reconcileTimer);clearInterval(managementTimer);
     bridge?.pause();if(!drainCurrent)bridge?.cancel();
     await connectPromise?.catch(()=>{});await bridge?.drain();await transport.close().catch(()=>{});control?.close();state.close();releaseAppLock();
   }
@@ -169,6 +183,13 @@ async function main(){
     bridge.restore();for(const m of early)bridge.accept(m);
     void bridge.reconcilePending();reconcileTimer=setInterval(()=>void bridge.reconcilePending(),60000);reconcileTimer.unref();
     control.ready();
+    const checkManagement=async()=>{
+      if(stopping||notifying)return;notifying=true;
+      try{const currentConfig=loadConfig(configFile());if(currentConfig.stateDir===config.stateDir&&currentConfig.appId===config.appId)await notifyCapabilities(currentConfig,{root,excluded:workerIds()})}
+      catch{console.error('Local capability notification pending; inspect management:pending')}
+      finally{notifying=false}
+    };
+    void checkManagement();managementTimer=setInterval(()=>void checkManagement(),5*60000);managementTimer.unref();
     console.log('Lark Agent Bridge connected as '+bot.name);
   }catch(e){await stop();throw e}
 }
