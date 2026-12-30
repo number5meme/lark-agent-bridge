@@ -1,4 +1,5 @@
-import {saveArtifacts} from './artifacts.mjs';
+import {validateDocuments} from './documents.mjs';
+import {saveArtifacts,validateArtifacts} from './artifacts.mjs';
 import {reconcileContextScopes} from './thread-context.mjs';
 import {isUpdateCommand} from './self-update.mjs';
 import {managementThreadIds,reconcileManagementExclusions} from './management.mjs';
@@ -134,15 +135,55 @@ export class Bridge {
       }
       if(action==='ask_human')target={id:owner.id,name:owner.name,isBot:false};
       if(this.active.signal.aborted)throw Error('Cancelled');
-      if(action==='answer'&&out.result.artifacts?.length){
+      const destination=action==='answer'?(t.originMessage??m):m;
+      stage='artifact_save';
+      const files=action==='answer'?validateArtifacts(out.result.artifacts??[]):[];
+      const docs=action==='answer'?validateDocuments(out.result.documents??[]):[];
+      const deliveryNotes=[];
+      if(files.length){
         stage='artifact_save';
-        const files=saveArtifacts(t.chatId,out.result.artifacts,this.artifactRoot);
-        j.artifacts=files;this.state.save();
-        text+='\n\n已保存到 Bot 所属成员本机 lark-agent-bridge/：\n'+files.join('\n');
+        j.artifacts=saveArtifacts(t.chatId,files,this.artifactRoot);
+        this.state.save();
       }
-      // Persist intent and session before send. If delivery is uncertain, never auto-resend.
+      // Persist intent before any external side effect, never replay uncertain
+      // sends or create a second document on a restarted job.
       stage='send';j.status='sending';j.action=action;t.status='sending';this.state.save();
-      const sent=await this.transport.send(action==='answer'?(t.originMessage??m):m,text,target);
+      if(files.length){
+        j.artifactDelivery=[];this.state.save();
+        for(const [i,a] of files.entries()){
+          const receipt={name:a.name,status:p.sendArtifacts===false?'local_only':'sending'};
+          j.artifactDelivery.push(receipt);this.state.save();
+          if(p.sendArtifacts!==false){
+            try{
+              if(this.active.signal.aborted)throw Error('Cancelled');
+              receipt.messageId=await this.transport.sendArtifact(destination,a);
+              if(!receipt.messageId)throw Error('Unconfirmed');
+              receipt.status='sent';
+            }catch{receipt.status='unconfirmed'}
+            this.state.save();
+          }
+          deliveryNotes.push(receipt.status==='sent'?'附件已发送：'+a.name:receipt.status==='local_only'?'本机已保存（发送关闭）：'+j.artifacts[i]:'附件发送未确认，本机已保存：'+j.artifacts[i]+'（检查 Lark 上传文件权限）');
+        }
+      }
+      if(docs.length){
+        const d=docs[0],receipt={status:p.createDocuments===false?'disabled':'creating'};
+        j.documentDelivery=receipt;this.state.save();
+        // Always retain a local recovery copy, even if Lark scopes are missing.
+        try{
+          const copy=saveArtifacts(t.chatId,[{name:'Lark-document.md',encoding:'utf8',content:'# '+d.title+'\n\n'+d.content}],this.artifactRoot);
+          j.documentArtifact=copy[0];this.state.save();
+          if(p.createDocuments!==false){
+            if(this.active.signal.aborted)throw Error('Cancelled');
+            receipt.url=await this.transport.createTopicDocument(destination,d,{signal:this.active.signal,onCreated:id=>{receipt.documentId=id;this.state.save()}});
+            if(!receipt.url)throw Error('Unconfirmed');
+            receipt.status='published';
+          }
+        }catch{receipt.status='unconfirmed'}
+        this.state.save();
+        deliveryNotes.push(receipt.status==='published'?'Lark 文档：'+d.title+'\n'+receipt.url:receipt.status==='disabled'?'云文档创建关闭，文稿已保存在本机：'+j.documentArtifact:'云文档创建或群共享未确认'+(j.documentArtifact?'，文稿已保存在本机：'+j.documentArtifact:'')+'（检查文档、权限管理及元数据权限）');
+      }
+      if(deliveryNotes.length){const tail='\n\n'+deliveryNotes.join('\n');text=text.slice(0,Math.max(0,3000-tail.length))+tail;}
+      const sent=await this.transport.send(destination,text,target);
       j.status='complete';j.replyId=sent;
       t.pending=target?{kind:target.isBot?'bot':'human',expectedSender:target.id,questionId:sent,question:text,createdAt:Date.now()}:null;
       t.status=target?(target.isBot?'waiting_agent':'waiting_human'):'complete';

@@ -19,10 +19,11 @@ export function loadConfig(file='bridge.config.json', env=process.env, root=proj
     if (!path.isAbsolute(p.workspace)||!fs.statSync(p.workspace).isDirectory()) throw Error('Workspace must be an existing absolute directory');
     if (!p.role||!p.name) throw Error('Project name and role required');
     if(p.remoteUpdates!==undefined&&typeof p.remoteUpdates!=='boolean')throw Error('Invalid remoteUpdates');
+    for(const key of ['sendArtifacts','createDocuments'])if(p[key]!==undefined&&typeof p[key]!=='boolean')throw Error('Invalid '+key);
     if(p.topicAttachments!==undefined&&typeof p.topicAttachments!=='boolean')throw Error('Invalid topicAttachments');
     const allowed=p.allowedUserOpenIds??[];
     if (!Array.isArray(allowed)||allowed.some(x=>!isId(x,'ou'))) throw Error('Invalid allowedUserOpenIds');
-    return {...p,remoteUpdates:p.remoteUpdates!==false,topicAttachments:p.topicAttachments===true,threadContext:normalizeThreadContext(p.threadContext,c.runtime,p.workspace),workspace:fs.realpathSync(p.workspace),allowedUserOpenIds:allowed,maxTurnsPerTopic:Math.min(50,Math.max(1,p.maxTurnsPerTopic??20)),maxHandoffsPerTopic:Math.min(8,Math.max(0,p.maxHandoffsPerTopic??3))};
+    return {...p,sendArtifacts:p.sendArtifacts!==false,createDocuments:p.createDocuments!==false,remoteUpdates:p.remoteUpdates!==false,topicAttachments:p.topicAttachments===true,threadContext:normalizeThreadContext(p.threadContext,c.runtime,p.workspace),workspace:fs.realpathSync(p.workspace),allowedUserOpenIds:allowed,maxTurnsPerTopic:Math.min(50,Math.max(1,p.maxTurnsPerTopic??20)),maxHandoffsPerTopic:Math.min(8,Math.max(0,p.maxHandoffsPerTopic??3))};
   });
   c.stateDir=statePath(c.stateDir??'.state',root);
   c.runtime.timeoutSeconds=Math.min(900,Math.max(10,c.runtime.timeoutSeconds??180));

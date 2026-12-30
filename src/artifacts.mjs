@@ -31,7 +31,7 @@ export function validateArtifacts(input=[]){
     const bytes=Buffer.from(a.content,a.encoding);
     if(a.encoding==='base64'&&(bytes.toString('base64')!==a.content||!matchesBinary(ext,bytes)))throw Error('Invalid binary artifact content');
     if(!bytes.length||bytes.length>MAX_FILE||(total+=bytes.length)>MAX_TOTAL)throw Error('Artifact size limit exceeded');
-    if(secretPattern.test(bytes.toString('utf8')))throw Error('Secret-pattern artifact suppressed');
+    if(secretPattern.test(name)||secretPattern.test(bytes.toString('utf8')))throw Error('Secret-pattern artifact suppressed');
     names.add(folded);
     return {name,encoding:a.encoding,content:a.content};
   });

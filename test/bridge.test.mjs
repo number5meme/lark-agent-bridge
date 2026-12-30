@@ -15,12 +15,12 @@ const event=(o={})=>({messageId:'om_q1',chatId:'oc_group',chatType:'group',chatM
 const result=(kind='answer',text='Yes, src/api.js:12',target='')=>({kind,text,target});
 function fixture(t,actions=[]){
   const dir=fs.mkdtempSync(path.join(testRoot,'bridge-test-'));const state=new State(dir);
-  const calls=[],sends=[];
-  const transport={async directory(){return {entries,roster}},async history(){return []},async send(m,text,target){sends.push({m,text,target});return 'om_send'+sends.length}};
+  const calls=[],sends=[],fileSends=[],docSends=[];
+  const transport={async directory(){return {entries,roster}},async history(){return []},async sendArtifact(m,a){fileSends.push({m,a});return 'om_file'+fileSends.length},async createTopicDocument(m,d,{onCreated}){docSends.push({m,d});onCreated('docx12345');return 'https://example.larksuite.com/docx/docx12345'},async send(m,text,target){sends.push({m,text,target});return 'om_send'+sends.length}};
   const runtime={async run(ctx){calls.push(ctx);return {sessionId:ctx.sessionId??'session-'+calls.length,result:actions.shift()??result()}}};
   const bridge=new Bridge({config:{projects:[project]},state,runtime,transport,botId:'ou_self',artifactRoot:dir});
   t.after(()=>{state.close();fs.rmSync(dir,{recursive:true,force:true})});
-  return {dir,state,calls,sends,bridge,transport,runtime};
+  return {dir,state,calls,sends,fileSends,docSends,bridge,transport,runtime};
 }
 test('registered bot asks and gets reply in same topic, dedup',async t=>{const f=fixture(t);assert(f.bridge.accept(event()));assert(!f.bridge.accept(event()));await f.bridge.drain();assert.equal(f.calls.length,1);assert.equal(f.sends[0].m.threadId,'omt_topic');assert.equal(f.sends[0].target,null)});
 test('ordinary chat, self, group or unrelated non-mention ignored',t=>{const {bridge}=fixture(t);for(const e of [event({mentionedBot:false}),event({senderId:'ou_self'}),event({chatId:'oc_other'}),event({chatMode:'group',threadId:null}),event({senderType:undefined,senderIsBot:undefined})])assert(!bridge.accept(e))});
@@ -71,14 +71,14 @@ test('runtime failure reports safely and remembers an early worker session for r
   assert.equal(f.calls[1].sessionId,'worker-created');assert.equal(f.sends[1].m.threadId,'omt_retry');
 });
 
-test('requested artifact is saved locally and only its location is sent to Lark',async t=>{
+test('requested new artifact is saved locally and sent in the original topic by default',async t=>{
   const f=fixture(t,[{...result(),artifacts:[{name:'分析.md',encoding:'utf8',content:'# Private local report'}]}]);
   assert(f.bridge.accept(event({content:'Generate a report'})));await f.bridge.drain();
   const j=Object.values(f.state.data.jobs)[0];
   assert.equal(j.status,'complete');assert.equal(j.artifacts.length,1);
   assert.match(j.artifacts[0],/^artifacts\/oc_group\/turn-[^/]+\/分析\.md$/);
   assert.equal(fs.readFileSync(path.join(f.dir,j.artifacts[0]),'utf8'),'# Private local report');
-  assert.ok(f.sends[0].text.includes(j.artifacts[0]));assert.ok(!f.sends[0].text.includes('Private local report'));
+  assert.equal(f.fileSends.length,1);assert.equal(f.fileSends[0].m.messageId,'om_q1');assert.equal(f.fileSends[0].a.content,'# Private local report');assert.equal(j.artifactDelivery[0].status,'sent');assert.match(f.sends[0].text,/附件已发送/);assert.ok(!f.sends[0].text.includes('Private local report'));
 });
 test('malformed artifact cannot write outside the project or silently succeed',async t=>{
   const f=fixture(t,[{...result(),artifacts:[{name:'../config.json',encoding:'utf8',content:'bad'}]}]);
@@ -155,4 +155,22 @@ test('partial topic fetch is visibly disclosed even when the runtime fails to me
  f.transport.history=async()=>history;
  assert(f.bridge.accept(event()));await f.bridge.drain();
  assert.match(f.sends[0].text,/当前话题上下文未能完整读取/);
+});
+
+test('disabled file and document delivery retain local copies',async t=>{
+  const f=fixture(t,[{...result(),artifacts:[{name:'Report.md',encoding:'utf8',content:'report'}],documents:[{title:'Review',content:'review'}]}]);
+  f.bridge.projects.set(project.chatId,{...project,sendArtifacts:false,createDocuments:false});
+  f.bridge.accept(event());await f.bridge.drain();
+  const j=Object.values(f.state.data.jobs)[0];assert.equal(j.status,'complete');assert.equal(f.fileSends.length,0);assert.equal(f.docSends.length,0);assert.equal(j.artifactDelivery[0].status,'local_only');assert.equal(j.documentDelivery.status,'disabled');assert.ok(fs.existsSync(path.join(f.dir,j.documentArtifact)));
+});
+test('document is created for originating topic and link posted after confirmed sharing',async t=>{
+  const f=fixture(t,[{...result(),documents:[{title:'Review',content:'## Findings\nSummary'}]}]);
+  f.bridge.accept(event());await f.bridge.drain();
+  const j=Object.values(f.state.data.jobs)[0];assert.equal(j.documentDelivery.status,'published');assert.equal(j.documentDelivery.documentId,'docx12345');assert.equal(f.docSends[0].m.messageId,'om_q1');assert.match(f.sends[0].text,/https:\/\/example.larksuite.com\/docx\/docx12345/);
+});
+test('upload and cloud failures never claim success or retry and keep local copies',async t=>{
+  const f=fixture(t,[{...result(),artifacts:[{name:'Report.md',encoding:'utf8',content:'report'}],documents:[{title:'Review',content:'review'}]}]);
+  let uploads=0,docs=0;f.transport.sendArtifact=async()=>{uploads++;throw Error('scope')};f.transport.createTopicDocument=async(m,d,{onCreated})=>{docs++;onCreated('docx12345');throw Error('share')};
+  f.bridge.accept(event());await f.bridge.drain();f.bridge.restore();await f.bridge.drain();assert.equal(uploads,1);assert.equal(docs,1);
+  const j=Object.values(f.state.data.jobs)[0];assert.equal(j.artifactDelivery[0].status,'unconfirmed');assert.equal(j.documentDelivery.status,'unconfirmed');assert.match(f.sends[0].text,/未确认/);assert.ok(fs.existsSync(path.join(f.dir,j.documentArtifact)));assert.ok(!f.sends[0].text.includes('docx12345'));
 });

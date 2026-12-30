@@ -205,7 +205,7 @@ function compact(s){return String(s).normalize('NFKC').replace(/\s+/gu,'').toLow
 // Guard obvious long verbatim transcript copies. Not a general DLP guarantee.
 export function rejectTranscriptCopy(result,context){
   if(!context?.excerpts?.length)return result;
-  const outputs=[result.text,...(result.artifacts??[]).map(a=>a.encoding==='utf8'?a.content:Buffer.from(a.content,'base64').toString('utf8'))].map(compact);
+  const outputs=[result.text,...(result.documents??[]).flatMap(d=>[d.title,d.content]),...(result.artifacts??[]).map(a=>a.encoding==='utf8'?a.content:Buffer.from(a.content,'base64').toString('utf8'))].map(compact);
   for(const e of context.excerpts){
     const source=compact(e.text);
     for(const output of outputs){

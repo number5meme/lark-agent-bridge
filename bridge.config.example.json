@@ -20,6 +20,8 @@
     "maxHandoffsPerTopic": 3,
     "remoteUpdates": true,
     "topicAttachments": false,
+    "sendArtifacts": true,
+    "createDocuments": true,
     "threadContext": {"enabled": false, "mode": "selected", "threadIds": []}
   }]
 }

@@ -97,6 +97,7 @@ test('explicit transcript copies, IDs and copies in deliverables suppressed',()=
  assert.throws(()=>rejectTranscriptCopy({...result,text:phrase},ctx));
  assert.throws(()=>rejectTranscriptCopy({...result,text:id},ctx));
  assert.throws(()=>rejectTranscriptCopy({...result,artifacts:[{name:'Report.md',encoding:'utf8',content:phrase}]},ctx));
+ assert.throws(()=>rejectTranscriptCopy({...result,documents:[{title:'Review',content:phrase}]},ctx));
  assert.equal(rejectTranscriptCopy(result,ctx),result);
 });
 test('context revocation retires only the affected worker session and preserves queue and other projects',()=>{

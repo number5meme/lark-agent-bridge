@@ -27,3 +27,10 @@ Record actual event, message and session IDs privately; report only pass/fail an
 ## Current-topic text history
 
 In a fresh topic, publish a non-sensitive rich-text root, add comments without mentioning the Bot (including a comment before the latest 40 and a long comment), then @ the Bot and ask for the exact unique test values from the root and early comments. Verify it answers in that topic; do not treat a response based only on the final mention as proof. No other topic should be read, and older attachment payloads must not be downloaded. Very long or partially visible topics must report incomplete context.
+
+
+## Task-produced files and native Lark Docs
+
+- In an authorized topic, request a new small Markdown file with a synthetic unique value. Verify the actual native attachment appears in the original topic, matches the local artifact and is not a path-only message.
+- Request a short NEW Lark document using synthetic text; verify the actual returned URL opens for a member of that group, document content matches, public link access is closed and no outside group is granted access. Do not test with real confidential data.
+- With upload or document authorization missing, confirm an unconfirmed-delivery notice and a local recovery copy; never treat the offline suite as actual tenant authorization. With both local switches off, no file upload or doc create API call is made.

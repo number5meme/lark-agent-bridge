@@ -1,5 +1,7 @@
 import {createLarkChannel} from '@larksuite/channel';
 import {announcementText,legacyAnnouncementText,parseDirectory} from './directory.mjs';
+import {validateArtifacts} from './artifacts.mjs';
+import {validateDocuments,documentBlocks} from './documents.mjs';
 import {resourcesFromHistory} from './topic-attachments.mjs';
 function check(r){if(r?.code!==0)throw Error('Lark API error '+(r?.code??'missing response'));return r.data??{}}
 async function pages(fetch){
@@ -53,6 +55,7 @@ function relevantHistoryType(x,includeAttachments){
 }
 export class LarkTransport {
   constructor(config,secret){
+    this.projectChatIds=new Set(config.projects.map(p=>p.chatId));
     this.channel=createLarkChannel({
       appId:config.appId,appSecret:secret,domain:config.domain,transport:'websocket',
       policy:{groupAllowlist:config.projects.map(p=>p.chatId),dmMode:'disabled',requireMention:false,respondToMentionAll:false,botLoopGuard:{enabled:true,maxBotMentions:5,windowMs:60000,onTrip:'reject'}},
@@ -188,6 +191,54 @@ export class LarkTransport {
     if(typeof r?.getReadableStream!=='function')throw Error('Resource stream unavailable');
     const headers=r.headers??{},length=Number(headers['content-length']??headers['Content-Length']);
     return {stream:r.getReadableStream(),length:Number.isFinite(length)?length:undefined,contentType:headers['content-type']??headers['Content-Type']};
+  }
+  assertDeliveryTopic(message){
+    if(!this.projectChatIds?.has(message.chatId)||!/^om_[A-Za-z0-9_-]{3,128}$/.test(message.messageId)||message.chatType!=='group'||(message.chatMode!=='topic'&&!message.threadId))throw Error('Invalid delivery topic');
+  }
+  async sendArtifact(message,artifact){
+    this.assertDeliveryTopic(message);
+    const [a]=validateArtifacts([artifact]);
+    const client=this.channel.rawClient.im.v1;
+    const upload=await client.file.create({data:{file_type:'stream',file_name:a.name,file:Buffer.from(a.content,a.encoding)}});
+    if(!/^file_[A-Za-z0-9_-]{3,200}$/.test(upload?.file_key??''))throw Error('File upload not confirmed');
+    // Native file message, to the verified original topic only. No arbitrary path.
+    const sent=check(await client.message.reply({path:{message_id:message.messageId},data:{msg_type:'file',content:JSON.stringify({file_key:upload.file_key}),reply_in_thread:true}}));
+    if(!sent.message_id)throw Error('File reply not confirmed');
+    return sent.message_id;
+  }
+  async createTopicDocument(message,document,{onCreated=()=>{},signal}={}){
+    this.assertDeliveryTopic(message);
+    const [d]=validateDocuments([document]);
+    const checkAbort=()=>{if(signal?.aborted)throw Error('Cancelled')};
+    const client=this.channel.rawClient,drive=client.drive.v1,docx=client.docx.v1;
+    checkAbort();
+    // No content is written until public link access has been closed.
+    const created=check(await docx.document.create({data:{title:d.title}})).document;
+    const id=created?.document_id;
+    if(!/^[A-Za-z0-9_-]{8,128}$/.test(id??''))throw Error('Document create not confirmed');
+    onCreated(id);
+    checkAbort();
+    const permission={path:{token:id},params:{type:'docx'}};
+    const privacy=check(await drive.permissionPublic.patch({...permission,data:{link_share_entity:'closed',share_entity:'only_full_access',external_access:false}})).permission_public;
+    if(privacy?.link_share_entity!=='closed'||privacy?.share_entity!=='only_full_access'||privacy?.external_access!==false)throw Error('Document private access not confirmed');
+    // Ask for the actual tenant URL, not a guessed workspace domain.
+    checkAbort();
+    const meta=check(await drive.meta.batchQuery({data:{request_docs:[{doc_token:id,doc_type:'docx'}],with_url:true}})).metas?.find(x=>x.doc_token===id&&x.doc_type==='docx');
+    const url=new URL(meta?.url??'');
+    if(url.protocol!=='https:'||url.username||url.password||!/(^|\.)(larksuite\.com|feishu\.cn)$/.test(url.hostname)||url.pathname!=='/docx/'+id)throw Error('Document URL not confirmed');
+    const blocks=documentBlocks(d.content);
+    for(let i=0;i<blocks.length;i+=50){
+      checkAbort();
+      if(i)await new Promise(r=>setTimeout(r,400));
+      checkAbort();
+      const children=blocks.slice(i,i+50);
+      const written=check(await docx.documentBlockChildren.create({path:{document_id:id,block_id:id},data:{index:-1,children},params:{document_revision_id:-1}}));
+      if(written.children?.length!==children.length)throw Error('Document contents not confirmed');
+    }
+    checkAbort();
+    const shared=check(await drive.permissionMember.batchCreate({path:{token:id},params:{type:'docx',need_notification:false},data:{members:[{member_type:'openchat',member_id:message.chatId,type:'chat',perm:'view'}]}}));
+    if(!shared.members?.some(m=>m.member_type==='openchat'&&m.member_id===message.chatId&&m.perm==='view'))throw Error('Group document access not confirmed');
+    return url.href;
   }
   async send(message,text,target) {
     // Never allow generated text to inject mentions; only structured verified destinations.
