@@ -18,7 +18,7 @@ function fixture(t,actions=[]){
   const calls=[],sends=[];
   const transport={async directory(){return {entries,roster}},async history(){return []},async send(m,text,target){sends.push({m,text,target});return 'om_send'+sends.length}};
   const runtime={async run(ctx){calls.push(ctx);return {sessionId:ctx.sessionId??'session-'+calls.length,result:actions.shift()??result()}}};
-  const bridge=new Bridge({config:{projects:[project]},state,runtime,transport,botId:'ou_self'});
+  const bridge=new Bridge({config:{projects:[project]},state,runtime,transport,botId:'ou_self',artifactRoot:dir});
   t.after(()=>{state.close();fs.rmSync(dir,{recursive:true,force:true})});
   return {dir,state,calls,sends,bridge,transport,runtime};
 }
@@ -69,4 +69,22 @@ test('runtime failure reports safely and remembers an early worker session for r
   assert.equal(Object.values(f.state.data.jobs)[0].errorCode,'runtime');
   f.bridge.accept(event({messageId:'om_retry',rootId:'om_retry',threadId:'omt_retry'}));await f.bridge.drain();
   assert.equal(f.calls[1].sessionId,'worker-created');assert.equal(f.sends[1].m.threadId,'omt_retry');
+});
+
+test('requested artifact is saved locally and only its location is sent to Lark',async t=>{
+  const f=fixture(t,[{...result(),artifacts:[{name:'分析.md',encoding:'utf8',content:'# Private local report'}]}]);
+  assert(f.bridge.accept(event({content:'Generate a report'})));await f.bridge.drain();
+  const j=Object.values(f.state.data.jobs)[0];
+  assert.equal(j.status,'complete');assert.equal(j.artifacts.length,1);
+  assert.match(j.artifacts[0],/^artifacts\/oc_group\/turn-[^/]+\/分析\.md$/);
+  assert.equal(fs.readFileSync(path.join(f.dir,j.artifacts[0]),'utf8'),'# Private local report');
+  assert.ok(f.sends[0].text.includes(j.artifacts[0]));assert.ok(!f.sends[0].text.includes('Private local report'));
+});
+test('malformed artifact cannot write outside the project or silently succeed',async t=>{
+  const f=fixture(t,[{...result(),artifacts:[{name:'../config.json',encoding:'utf8',content:'bad'}]}]);
+  assert(f.bridge.accept(event()));await f.bridge.drain();
+  const j=Object.values(f.state.data.jobs)[0];
+  assert.equal(j.status,'failed');assert.equal(j.errorCode,'artifact_save');
+  assert.equal(fs.existsSync(path.join(f.dir,'artifacts')),false);
+  assert.match(f.sends[0].text,/处理失败/);
 });

@@ -1,10 +1,11 @@
+import {saveArtifacts} from './artifacts.mjs';
 const kind=m=>m.senderIsBot===true||['bot','app'].includes(m.senderType)?'bot':m.senderType==='user'?'human':'unknown';
 const mini=m=>({messageId:m.messageId,chatId:m.chatId,chatType:m.chatType,chatMode:m.chatMode,threadId:m.threadId,rootId:m.rootId,replyToMessageId:m.replyToMessageId,senderId:m.senderId,senderType:m.senderType,senderIsBot:m.senderIsBot,mentionedBot:m.mentionedBot===true,content:String(m.content??'').slice(0,6000),createTime:m.createTime??Date.now()});
 const sameTopic=(t,m)=>t.chatId===m.chatId&&(t.rootId===(m.rootId??m.messageId)||(m.threadId&&t.threadId===m.threadId)||(t.pending?.questionId&&t.pending.questionId===m.replyToMessageId));
 const safeOutput=(text)=>!/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\b)/.test(text);
 export class Bridge {
-  constructor({config,state,runtime,transport,botId}){
-    Object.assign(this,{config,state,runtime,transport,botId});
+  constructor({config,state,runtime,transport,botId,artifactRoot}){
+    Object.assign(this,{config,state,runtime,transport,botId,artifactRoot});
     this.projects=new Map(config.projects.map(p=>[p.chatId,p]));
     // One bridge-owned worker session per configured project group.
     this.state.data.projectSessions??={};
@@ -92,6 +93,12 @@ export class Bridge {
       }
       if(action==='ask_human')target={id:owner.id,name:owner.name,isBot:false};
       if(this.active.signal.aborted)throw Error('Cancelled');
+      if(action==='answer'&&out.result.artifacts?.length){
+        stage='artifact_save';
+        const files=saveArtifacts(t.chatId,out.result.artifacts,this.artifactRoot);
+        j.artifacts=files;this.state.save();
+        text+='\n\n已保存到 Bot 所属成员本机 lark-agent-bridge/：\n'+files.join('\n');
+      }
       // Persist intent and session before send. If delivery is uncertain, never auto-resend.
       stage='send';j.status='sending';j.action=action;t.status='sending';this.state.save();
       const sent=await this.transport.send(action==='answer'?(t.originMessage??m):m,text,target);
@@ -107,7 +114,7 @@ export class Bridge {
       this.state.save();
       // A verified requester should not be left waiting silently when its local Agent fails.
       // No raw errors, no external mentions; never resend an uncertain delivery.
-      if(verified&&stage==='runtime'&&j.status==='failed'){
+      if(verified&&['runtime','artifact_save'].includes(stage)&&j.status==='failed'){
         j.status='sending';j.action='failure_notice';this.state.save();
         try{
           j.failureReplyId=await this.transport.send(m,'本次本地 Agent 处理失败，请 Bot 所属成员检查本机 Bot 状态后重试。',null);

@@ -59,10 +59,15 @@ workspace-root/
   lark-agent-bridge/
     node_modules/            # local dependencies
     bridge.config.json       # private local config
+    artifacts/               # ignored: locally generated deliverables, separated by group and turn
     .state/                  # ignored: npm cache, temporary files, task state, credentials, optional dedicated runtime home
 ```
 
 The CLI rejects config paths outside this repository and state directories outside `.state/`, including existing symlink escapes. By default, `runtime.authMode: "existing"` reuses the selected Agent’s ordinary authentication and configuration, with new collaboration sessions only. Native Agent session files and normal runtime-managed logs may be stored outside the bridge directory; the bridge does not copy credentials or alter account configuration. Choose `"isolated"` only when separate runtime storage and authentication are desired. Do not modify global npm configuration, shell startup files, system directories, or other projects. If an independent runtime needs extra installation or external storage, ask the user before proceeding; the bridge cannot guarantee confinement of an arbitrary third-party executable. Browser login and OS-controlled behavior are separate from bridge-owned files. For strict isolation, use an appropriately restricted OS sandbox.
+
+### Local deliverables
+
+When a trusted group asks for a report or other deliverable, the Agent returns structured file data and the bridge saves it in `lark-agent-bridge/artifacts/<chat-id>/turn-*/`. The working project's files, bridge code, credentials and configuration stay read-only to the Codex worker; its working directory and existing login remain unchanged. The bridge accepts only validated filenames, creates a new batch without overwriting older files, and excludes artifacts from Git. The group gets the relative local location, not an automatic file upload. Up to five files, 512 KiB per file and 1 MiB total per answer: UTF-8 Markdown, TXT, CSV, TSV, JSON, YAML, HTML and SVG; supported binary formats (PNG/JPEG/WebP/PDF/Office Open XML) only if the runtime can return valid base64 bytes. Large or tool-generated binary files are not supported by this path yet. No generated artifact is executed by the bridge.
 
 ### Lark setup
 
@@ -107,7 +112,7 @@ Names must match the Lark group roster exactly; duplicate names are rejected ins
 
 ## Security boundary
 
-Only connect a trusted internal group whose members are authorized to receive project information. The group allowlist and actual roster prevent arbitrary remote inputs from other groups. Runtime is a collaborator for queries, not an unattended development worker. No code modifications, deployments, arbitrary network actions or secret disclosure are intended. **The Codex read-only sandbox is not a proof of project-only filesystem visibility**; tool configuration, local process credentials and other readable files can still matter. Use a separate OS account/container/sandbox with only the authorized workspace mounted read-only for hard confidentiality isolation. Explicitly acknowledge this before startup. The generic adapter must enforce its own read-only isolation. Local Lark secrets are excluded from runtime subprocess environment, but same-OS-user access is not a strong isolation boundary.
+Only connect a trusted internal group whose members are authorized to receive project information. The group allowlist and actual roster prevent arbitrary remote inputs from other groups. Runtime is a collaborator for queries, not an unattended development worker. No business-code modifications, deployments, arbitrary network actions or secret disclosure are intended. The sole new bridge-mediated write surface is validated local deliverables; it never changes the Agent's read-only shell sandbox. **The Codex read-only sandbox is not a proof of project-only filesystem visibility**; tool configuration, local process credentials and other readable files can still matter. Use a separate OS account/container/sandbox with only the authorized workspace mounted read-only for hard confidentiality isolation. Explicitly acknowledge this before startup. The generic adapter must enforce its own read-only isolation. Local Lark secrets are excluded from runtime subprocess environment, but same-OS-user access is not a strong isolation boundary.
 
 The bridge does not execute generated shell strings, trust text as identity, forward raw logs, or silently retry uncertain sends. A narrow output secret-pattern check reduces obvious accidental disclosures, not a comprehensive DLP guarantee. State contains task messages and must remain private. Secure/restrict its storage and do not commit it. Do not enable untrusted plugins or grant automatic approvals to the collaboration runtime.
 

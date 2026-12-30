@@ -11,9 +11,11 @@ Input:
 Output:
 
 ```json
-{"sessionId":"adapter-owned-session-id","result":{"kind":"answer","text":"Verified result and source","target":""}}
+{"sessionId":"adapter-owned-session-id","result":{"kind":"answer","text":"Verified result and source","target":"","artifacts":[]}}
 ```
 
 For kind=ask_agent, target is an exact registered bot name. ask_human always goes to the locally configured project owner. Each adapter must create a new independent collaboration session for the project group when sessionId is null and resume only that session when it is non-null. The same project session handles multiple topics; the bridge supplies current-topic context and routes replies independently. The bridge rejects a changed ID on resume. The adapter must enforce read-only access, protect secrets, and terminate on cancellation; stderr is not forwarded to Lark. Non-zero exit, invalid JSON or timeout fail closed. No generic shell or arbitrary code initiated by chat messages.
+
+Optional backwards-compatible artifact output: for a completed answer, set result.artifacts to an array of up to five objects with name (simple filename), encoding (utf8 or base64) and content. Omit it or return [] for normal chat/handoff. The runtime stays read-only; the bridge validates and writes fresh local files within artifacts/<chat-id>/turn-*/. See the README for allowed formats and limits. Do not include secrets or auto-upload data.
 
 No claim that the generic command wrapper automatically enforces the adapter's internal filesystem or network permissions: deploy the adapter in an appropriately isolated environment.

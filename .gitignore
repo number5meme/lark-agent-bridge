@@ -6,3 +6,4 @@ bridge.config.json
 .state/
 *.log
 .DS_Store
+artifacts/

@@ -10,7 +10,10 @@ for(const authMode of ['existing','isolated'])test('native Codex '+authMode+' au
   const dir=fs.mkdtempSync(path.join(testRoot,'bridge-runtime-'));t.after(()=>fs.rmSync(dir,{force:true,recursive:true}));
   const fake=path.join(dir,'codex');
   fs.writeFileSync(fake,`#!/usr/bin/env node
+import fs from 'node:fs';
 const argv=process.argv.slice(2);
+const schema=JSON.parse(fs.readFileSync(argv[argv.indexOf('--output-schema')+1],'utf8'));
+if(!schema.required.includes('artifacts'))process.exit(7);
 if(!argv.includes('read-only')||!argv.includes('never')||process.env.LARK_APP_SECRET)process.exit(2);
 if(process.env.CODEX_HOME!==${JSON.stringify(authMode==='isolated'?path.join(dir,'codex-home'):process.env.CODEX_HOME)}||argv.includes('cli_auth_credentials_store="file"')!==${authMode==='isolated'})process.exit(5);
 if(!argv.includes('resume')&&argv.includes('12345678-1234-1234-1234-123456789abc'))process.exit(6);
@@ -18,11 +21,11 @@ let input='';process.stdin.on('data',x=>input+=x);process.stdin.on('end',()=>{
 if(!input.includes('Fixture'))process.exit(3);
 const id='12345678-1234-1234-1234-123456789abc';
 if(argv.includes('resume')&&!argv.includes(id))process.exit(4);
-for(const e of [{type:'thread.started',thread_id:id},{type:'item.completed',item:{type:'agent_message',text:JSON.stringify({kind:'answer',text:'fixture',target:''})}},{type:'turn.completed'}])console.log(JSON.stringify(e));
+for(const e of [{type:'thread.started',thread_id:id},{type:'item.completed',item:{type:'agent_message',text:JSON.stringify({kind:'answer',text:'fixture',target:'',artifacts:[{name:'Report.md',encoding:'utf8',content:'# Fixture'}]})}},{type:'turn.completed'}])console.log(JSON.stringify(e));
 });`,{mode:0o700});
   const rt=makeRuntime({runtime:{type:'codex',command:fake,timeoutSeconds:5,...(authMode==='isolated'?{authMode}:{})}},dir);
   assert.equal(fs.existsSync(path.join(dir,'codex-home')),authMode==='isolated');
-  const first=await rt.run(ctx);assert.equal(first.result.text,'fixture');
+  const first=await rt.run(ctx);assert.equal(first.result.text,'fixture');assert.equal(first.result.artifacts[0].name,'Report.md');
   const next=await rt.run({...ctx,sessionId:first.sessionId});assert.equal(next.sessionId,first.sessionId);
   await assert.rejects(rt.run({...ctx,sessionId:'--last'}),/Invalid bridge-owned/);
 });
