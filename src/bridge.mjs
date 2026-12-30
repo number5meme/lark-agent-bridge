@@ -4,7 +4,7 @@ import {isUpdateCommand} from './self-update.mjs';
 import {managementThreadIds,reconcileManagementExclusions} from './management.mjs';
 import {normalizeResources,prepareTopicAttachments,reconcileAttachmentScopes} from './topic-attachments.mjs';
 const kind=m=>m.senderIsBot===true||['bot','app'].includes(m.senderType)?'bot':m.senderType==='user'?'human':'unknown';
-const mini=m=>({messageId:m.messageId,chatId:m.chatId,chatType:m.chatType,chatMode:m.chatMode,threadId:m.threadId,rootId:m.rootId,replyToMessageId:m.replyToMessageId,senderId:m.senderId,senderType:m.senderType,senderIsBot:m.senderIsBot,mentionedBot:m.mentionedBot===true,resources:['file','image','post'].includes(m.rawContentType)?normalizeResources(m.resources):[],content:String(m.content??'').slice(0,6000),createTime:m.createTime??Date.now()});
+const mini=m=>({messageId:m.messageId,chatId:m.chatId,chatType:m.chatType,chatMode:m.chatMode,threadId:m.threadId,rootId:m.rootId,replyToMessageId:m.replyToMessageId,senderId:m.senderId,senderType:m.senderType,senderIsBot:m.senderIsBot,mentionedBot:m.mentionedBot===true,resources:['file','image','post'].includes(m.rawContentType)?normalizeResources(m.resources):[],content:String(m.content??'').slice(0,128*1024),...(String(m.content??'').length>128*1024?{contentTruncated:true}:{}),createTime:m.createTime??Date.now()});
 const sameTopic=(t,m)=>t.chatId===m.chatId&&(t.rootId===(m.rootId??m.messageId)||(m.threadId&&t.threadId===m.threadId)||(t.pending?.questionId&&t.pending.questionId===m.replyToMessageId));
 const safeOutput=(text)=>!/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\b)/.test(text);
 export class Bridge {
@@ -102,7 +102,7 @@ export class Bridge {
       const owner=roster.find(x=>!x.isBot&&x.id===p.ownerOpenId);
       if(!owner?.name)throw Error('Configured owner not present in group');
       verified=true;stage='history';
-      const history=await this.transport.history(t.threadId,{chatId:t.chatId,includeAttachments:p.topicAttachments===true});
+      const history=await this.transport.history(t.threadId,{chatId:t.chatId,rootId:m.rootId??t.rootId,includeAttachments:p.topicAttachments===true,signal:this.active.signal});
       stage='attachment';
       try{
         attachmentContext=await prepareTopicAttachments({enabled:p.topicAttachments===true,stateDir:this.config.stateDir,message:m,history,origin:j.continuation?t.originMessage:null,threadId:t.threadId,download:this.transport.downloadTopicResource?.bind(this.transport),signal:this.active.signal});
@@ -120,11 +120,12 @@ export class Bridge {
         t.sessionId=sessionId;
         this.state.save();
       };
-      const out=await this.runtime.run({project:p,message:m,history,attachmentContext:attachmentContext?{status:attachmentContext.status,files:attachmentContext.files,failures:attachmentContext.failures}:undefined,directory:entries.map(({name,owner,role})=>({name,owner,role})),pending:pending?{kind:pending.kind,question:pending.question}:null,sessionId:this.state.data.projectSessions[t.chatId]??null,excludedThreadIds:[...Object.values(this.state.data.projectSessions),...(this.state.data.retiredContextSessions??[]),...managementIds]},{signal:this.active.signal,onSession:rememberSession});
+      const out=await this.runtime.run({project:p,message:m,history,topicHistoryStatus:history.topicHistoryStatus,attachmentContext:attachmentContext?{status:attachmentContext.status,files:attachmentContext.files,failures:attachmentContext.failures}:undefined,directory:entries.map(({name,owner,role})=>({name,owner,role})),pending:pending?{kind:pending.kind,question:pending.question}:null,sessionId:this.state.data.projectSessions[t.chatId]??null,excludedThreadIds:[...Object.values(this.state.data.projectSessions),...(this.state.data.retiredContextSessions??[]),...managementIds]},{signal:this.active.signal,onSession:rememberSession});
       rememberSession(out.sessionId);
       stage='output_validation';
       let {kind:action,text,target:name}=out.result;
       if(!safeOutput(text))throw Error('Secret-pattern output suppressed');
+      if(['partial','unavailable'].includes(history.topicHistoryStatus?.status))text='当前话题上下文未能完整读取，以下基于已获取内容。\n\n'+text;
       let target=null;
       if(action==='ask_agent'){
         const entry=entries.find(e=>e.name===name&&e.botId!==this.botId&&e.botId!==m.senderId);
@@ -154,7 +155,7 @@ export class Bridge {
       this.state.save();
       // A verified requester should not be left waiting silently when its local Agent fails.
       // No raw errors, no external mentions; never resend an uncertain delivery.
-      if(verified&&['runtime','artifact_save'].includes(stage)&&j.status==='failed'){
+      if(verified&&['history','runtime','artifact_save'].includes(stage)&&j.status==='failed'){
         j.status='sending';j.action='failure_notice';this.state.save();
         try{
           j.failureReplyId=await this.transport.send(m,'本次本地 Agent 处理失败，请 Bot 所属成员检查本机 Bot 状态后重试。',null);
@@ -167,7 +168,7 @@ export class Bridge {
   }
   async reconcilePending(){
     for(const t of Object.values(this.state.data.topics).filter(x=>x.pending&&!x.pending.claimedBy&&x.threadId).slice(0,20)){
-      try{const history=await this.transport.history(t.threadId,{chatId:t.chatId,includeAttachments:this.projects.get(t.chatId)?.topicAttachments===true});for(const h of history){if(h.senderId!==t.pending?.expectedSender||(!h.replyToMessageId&&h.createTime<(t.pending?.createdAt??Date.now())))continue;this.accept({...h,chatId:t.chatId,chatType:'group',chatMode:'topic',threadId:t.threadId,rootId:t.rootId});}}catch{console.error('Pending history check unavailable');}
+      try{const history=await this.transport.history(t.threadId,{chatId:t.chatId,includeAttachments:this.projects.get(t.chatId)?.topicAttachments===true,recentOnly:true});for(const h of history){if(h.senderId!==t.pending?.expectedSender||(!h.replyToMessageId&&h.createTime<(t.pending?.createdAt??Date.now())))continue;this.accept({...h,chatId:t.chatId,chatType:'group',chatMode:'topic',threadId:t.threadId,rootId:t.rootId});}}catch{console.error('Pending history check unavailable');}
     }
   }
   pause(){this.paused=true;}

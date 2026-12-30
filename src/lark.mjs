@@ -15,6 +15,42 @@ async function pages(fetch){
   }
   throw Error('Lark list exceeded page limit');
 }
+// Bound the request, not each ordinary message. Preserve the root and the
+// latest complete messages if an exceptionally large topic exceeds the budget.
+export const TOPIC_HISTORY_BYTES=256*1024;
+const TOPIC_PAGE_SIZE=40,MAX_TOPIC_PAGES=100,TOPIC_READ_MS=45_000;
+const plain=v=>typeof v==='string'?v:'';
+function postText(body,mentions=[]){
+  const render=node=>{
+    if(!node||typeof node!=='object')return '';
+    const value=plain(node.text);
+    switch(node.tag){
+      case 'img': return '[image]';
+      case 'file': case 'media': return '[attachment]';
+      case 'at': {
+        const mention=mentions.find(x=>x.id===node.user_id||x.key===node.user_id);
+        return '@'+(plain(node.user_name)||plain(mention?.name)||(node.user_id==='all'?'all':'member'));
+      }
+      case 'hr': return '\n---\n';
+      case 'code_block': return '\n```'+plain(node.language)+'\n'+value+'\n```\n';
+      case 'a': return value&&node.href&&value!==node.href?value+' ('+plain(node.href)+')':value||plain(node.href);
+      default: return value;
+    }
+  };
+  const variants=Array.isArray(body?.content)?[body]:Object.values(body??{}).filter(x=>Array.isArray(x?.content));
+  const out=variants.map(v=>[plain(v.title),...v.content.map(row=>Array.isArray(row)?row.map(render).join(''):'')].filter(x=>x!=='').join('\n'));
+  return [...new Set(out)].join('\n\n');
+}
+function withHistoryStatus(rows,status,reasons=[]){
+  Object.defineProperty(rows,'topicHistoryStatus',{value:{status,reasons},enumerable:false});
+  return rows;
+}
+function validHistoryMessage(x,threadId,chatId){
+  return x&&typeof x.message_id==='string'&&!x.deleted&&(!x.chat_id||!chatId||x.chat_id===chatId)&&(!x.thread_id||x.thread_id===threadId);
+}
+function relevantHistoryType(x,includeAttachments){
+  return ['text','post'].includes(x.msg_type)||includeAttachments&&['file','image'].includes(x.msg_type);
+}
 export class LarkTransport {
   constructor(config,secret){
     this.channel=createLarkChannel({
@@ -72,13 +108,77 @@ export class LarkTransport {
   topicHistoryItem(x,threadId,chatId,includeAttachments){
     let body={};try{body=JSON.parse(x.body?.content??'{}')}catch{}
     const resources=includeAttachments?resourcesFromHistory(x.msg_type,body):[];
-    const content=x.msg_type==='text'?body.text??'':resources.map(r=>'[attachment: '+(r.fileName??'image')+']').join(' ');
-    return {messageId:x.message_id,chatId:x.chat_id??chatId,senderId:x.sender?.id,senderType:x.sender?.sender_type,content:String(content).slice(0,2000),threadId:x.thread_id??threadId,rootId:x.root_id,replyToMessageId:x.parent_id,createTime:Number(x.create_time??0),mentionedBot:(x.mentions??[]).some(v=>v.id===this.channel.getBotIdentity().openId),rawContentType:x.msg_type,...(includeAttachments?{resources}:{})};
+    const labels=resources.map(r=>'[attachment: '+(r.fileName??'image')+']').join(' ');
+    const content=x.msg_type==='text'?plain(body?.text):x.msg_type==='post'?[postText(body,x.mentions??[]),labels].filter(Boolean).join('\n'):labels;
+    return {messageId:x.message_id,chatId:x.chat_id??chatId,senderId:x.sender?.id,senderType:x.sender?.sender_type,content,threadId:x.thread_id??threadId,rootId:x.root_id,replyToMessageId:x.parent_id,createTime:Number(x.create_time??0),mentionedBot:(x.mentions??[]).some(v=>v.id===this.channel.getBotIdentity().openId),rawContentType:x.msg_type,...(includeAttachments?{resources}:{})};
   }
-  async history(threadId,{includeAttachments=false,chatId}={}) {
-    if(!threadId?.startsWith('omt_'))return [];
-    const page=check(await this.channel.rawClient.im.v1.message.list({params:{container_id_type:'thread',container_id:threadId,page_size:40,sort_type:'ByCreateTimeDesc'}}));
-    return (page.items??[]).filter(x=>!x.deleted&&(!x.chat_id||!chatId||x.chat_id===chatId)&&(!x.thread_id||x.thread_id===threadId)&&(x.msg_type==='text'||includeAttachments&&['file','image','post'].includes(x.msg_type))).reverse().map(x=>this.topicHistoryItem(x,threadId,chatId,includeAttachments));
+  async history(threadId,{includeAttachments=false,chatId,rootId,recentOnly=false,signal}={}) {
+    if(!threadId?.startsWith('omt_'))return withHistoryStatus([],'current_only');
+    const client=this.channel.rawClient.im.v1.message;
+    const rows=[],seen=new Set(),tokens=new Set(),reasons=new Set();
+    let root=null,token,budget=TOPIC_HISTORY_BYTES,firstPage=true,complete=false;
+    const started=Date.now();
+    // The first 40 raw messages retain the previously approved attachment
+    // scope; older pages are text context only, never attachment candidates.
+    const add=(x,allowResources)=>{
+      if(!validHistoryMessage(x,threadId,chatId)||seen.has(x.message_id))return;
+      seen.add(x.message_id);
+      if(!relevantHistoryType(x,allowResources))return;
+      const item=this.topicHistoryItem(x,threadId,chatId,allowResources);
+      if(!item.content&&!item.resources?.length){
+        if(['text','post'].includes(x.msg_type))reasons.add('message_content_unavailable');
+        return;
+      }
+      if(rootId&&x.message_id===rootId){root=item;return}
+      const size=Buffer.byteLength(JSON.stringify(item),'utf8')+1;
+      if(size>budget){reasons.add('context_budget');return}
+      budget-=size;rows.push(item);
+    };
+    for(let i=0;i<(recentOnly?1:MAX_TOPIC_PAGES);i++){
+      if(signal?.aborted)throw Error('Cancelled');
+      if(Date.now()-started>TOPIC_READ_MS){reasons.add('pagination_timeout');break}
+      let page;
+      try{page=check(await client.list({params:{container_id_type:'thread',container_id:threadId,page_size:TOPIC_PAGE_SIZE,sort_type:'ByCreateTimeDesc',...(token?{page_token:token}:{})}}));
+        if(!Array.isArray(page.items))throw Error('Invalid topic list');
+      }catch{reasons.add('history_unavailable');break}
+      if(signal?.aborted)throw Error('Cancelled');
+      for(const x of page.items)add(x,firstPage&&includeAttachments);
+      firstPage=false;
+      if(!page.has_more){complete=true;break}
+      if(recentOnly)break;
+      if(reasons.has('context_budget'))break;
+      token=page.page_token;
+      if(!token||tokens.has(token)){reasons.add('incomplete_pagination');break}
+      tokens.add(token);
+    }
+    if(!recentOnly){
+      if(!complete&&!reasons.size)reasons.add('page_limit');
+      // A verified event root is the only permitted single-message lookup.
+      // Do not resolve arbitrary message IDs or recover older attachments.
+      if(rootId&&!root&&!seen.has(rootId)&&/^om_[A-Za-z0-9_-]{3,128}$/.test(rootId)&&chatId&&Date.now()-started<TOPIC_READ_MS){
+        try{
+          const data=check(await client.get({path:{message_id:rootId}}));
+          const x=(data.items??[]).find(x=>x.message_id===rootId&&x.chat_id===chatId&&(!x.thread_id||x.thread_id===threadId)&&(!x.root_id||x.root_id===rootId));
+          if(x)add(x,false);
+        }catch{reasons.add('root_unavailable')}
+      }
+      if(rootId&&!root)reasons.add('root_unavailable');
+    }
+    if(signal?.aborted)throw Error('Cancelled');
+    if(root){
+      // Keep the root first, then the most recent messages that fit.
+      let size=Buffer.byteLength(JSON.stringify(root),'utf8')+1;
+      if(size>TOPIC_HISTORY_BYTES){
+        root={...root,content:root.content.slice(0,Math.floor(TOPIC_HISTORY_BYTES/8))+'\n[topic root truncated: context budget]'};
+        size=Buffer.byteLength(JSON.stringify(root),'utf8')+1;reasons.add('context_budget');
+      }
+      while(rows.length&&size>budget){budget+=Buffer.byteLength(JSON.stringify(rows.pop()),'utf8')+1;reasons.add('context_budget')}
+    }
+    // The API returns newest first; reverse for chronological order and
+    // keep a separately resolved root at the front.
+    rows.reverse();
+    if(root)rows.unshift(root);
+    return withHistoryStatus(rows,recentOnly?'recent':reasons.size?(rows.length?'partial':'unavailable'):'complete',[...reasons]);
   }
   async downloadTopicResource(messageId,fileKey,type){
     // Message resource API, not the app-uploaded file endpoint. The trusted

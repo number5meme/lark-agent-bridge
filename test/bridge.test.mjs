@@ -136,3 +136,23 @@ test('verified topic request gets temporary local attachment, no group scan or f
  assert(f.bridge.accept(event({content:'查看 report.pdf',replyToMessageId:'om_file'})));await f.bridge.drain();
  assert.equal(downloads.length,1);assert.equal(downloads[0][0],'om_file');assert(!fs.existsSync(saved));assert.equal(f.sends[0].text,'Reviewed attachment');
 });
+
+test('late mention passes root identity, entire fetched topic and status to runtime; ordinary conversation stays passive',async t=>{
+ const f=fixture(t);
+ const history=[{messageId:'om_root',content:'main topic'},{messageId:'om_comment',content:'x'.repeat(8000)}];
+ Object.defineProperty(history,'topicHistoryStatus',{value:{status:'complete',reasons:[]}});
+ f.transport.history=async(id,opts)=>{assert.equal(id,'omt_topic');assert.equal(opts.rootId,'om_root');assert.equal(opts.chatId,'oc_group');assert.equal(opts.recentOnly,undefined);return history};
+ assert(!f.bridge.accept(event({messageId:'om_root',mentionedBot:false,content:'main topic'})));
+ assert(!f.bridge.accept(event({messageId:'om_comment',mentionedBot:false,content:'comment'})));
+ assert(f.bridge.accept(event({messageId:'om_question',content:'summarize earlier topic'})));await f.bridge.drain();
+ assert.equal(f.calls.length,1);assert.equal(f.calls[0].history[1].content.length,8000);
+ assert.equal(f.calls[0].topicHistoryStatus.status,'complete');assert.equal(f.sends[0].m.messageId,'om_question');
+});
+
+test('partial topic fetch is visibly disclosed even when the runtime fails to mention it',async t=>{
+ const f=fixture(t);
+ const history=[];Object.defineProperty(history,'topicHistoryStatus',{value:{status:'unavailable',reasons:['history_unavailable']}});
+ f.transport.history=async()=>history;
+ assert(f.bridge.accept(event()));await f.bridge.drain();
+ assert.match(f.sends[0].text,/当前话题上下文未能完整读取/);
+});

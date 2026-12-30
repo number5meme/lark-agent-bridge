@@ -23,3 +23,7 @@ Record actual event, message and session IDs privately; report only pass/fail an
 - [ ] Simulate a network disconnect and verify reconnecting/disconnected status followed by ready when recovered.
 - [ ] Verify a fresh runtime failure gives a fixed, non-sensitive failure reply and keeps the same worker session ID for later requests.
 - [ ] Stop and start the Bot without re-entering the App Secret. If the selected Agent supports scheduling, optional schedules must be disabled by default.
+
+## Current-topic text history
+
+In a fresh topic, publish a non-sensitive rich-text root, add comments without mentioning the Bot (including a comment before the latest 40 and a long comment), then @ the Bot and ask for the exact unique test values from the root and early comments. Verify it answers in that topic; do not treat a response based only on the final mention as proof. No other topic should be read, and older attachment payloads must not be downloaded. Very long or partially visible topics must report incomplete context.
