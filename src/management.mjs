@@ -54,7 +54,7 @@ export function pendingCapabilities(config,manifest,state){
     if(state.decisions[key])continue;
     // Migrate an already explicitly locally configured v1 permission; never
     // auto-enable a newly introduced capability or infer consent from a group.
-    if(c.id==='project-thread-context'&&c.permissionRevision===1&&c.recognizeExisting&&p.threadContext?.enabled){
+    if(c.permissionRevision===1&&c.recognizeExisting&&(c.id==='project-thread-context'&&p.threadContext?.enabled||c.id==='topic-attachments'&&p.topicAttachments===true)){
       state.decisions[key]={decision:'enabled',from:'existing-local-config',decidedAt:Date.now()};continue;
     }
     pending.push({key,chatId:p.chatId,project:p.name,capability:c.id,revision:c.permissionRevision,title:c.title,description:c.description,choices:c.choices,notice:state.notices[key]?.status??'pending'});
@@ -98,6 +98,10 @@ export function decideCapability(config,{chatId,capability,decision},root=projec
   if(c.id==='project-thread-context'){
     if(decision==='enabled'&&!p.threadContext?.enabled)throw Error('Enable the explicitly authorized configuration first');
     if(decision==='declined'&&p.threadContext?.enabled)throw Error('Disable this capability locally before declining');
+  }
+  if(c.id==='topic-attachments'){
+    if(decision==='enabled'&&p.topicAttachments!==true)throw Error('Enable the explicitly authorized topicAttachments configuration first');
+    if(decision==='declined'&&p.topicAttachments===true)throw Error('Disable attachment access locally before declining');
   }
   return mutate(config.stateDir,s=>{
     if(s.binding?.kind==='codex'&&process.env.CODEX_THREAD_ID&&process.env.CODEX_THREAD_ID.toLowerCase()!==s.binding.threadId)throw Error('Use the bound installation thread for capability decisions');

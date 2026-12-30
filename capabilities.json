@@ -6,8 +6,24 @@
       "permissionRevision": 1,
       "title": "读取其他项目线程的上下文",
       "description": "允许 Bot 为指定可信 Lark 群，从授权的其他 Codex 线程提取业务决策和进度摘要；不修改原线程，不转发原始聊天记录。",
-      "choices": ["暂不开启", "指定线程（不限数量）", "整个当前工作区"],
+      "choices": [
+        "暂不开启",
+        "指定线程（不限数量）",
+        "整个当前工作区"
+      ],
       "appliesTo": "codex-existing",
+      "recognizeExisting": true
+    },
+    {
+      "id": "topic-attachments",
+      "permissionRevision": 1,
+      "title": "读取当前 Lark 话题附件",
+      "description": "只在已授权群的触发请求需要时读取当前话题相关的图片、PDF、Office 和文本文件；在 Bridge 项目内临时只读缓存，任务后清理。不扫描全群、不访问云文档链接、不自动执行或上传附件。",
+      "choices": [
+        "启用当前话题相关附件",
+        "暂不开启"
+      ],
+      "appliesTo": "all",
       "recognizeExisting": true
     }
   ]

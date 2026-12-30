@@ -12,6 +12,7 @@ import {LarkTransport} from './lark.mjs';
 import {botStatus,launchBackground,stopBackground,workerControl,acquireAppLock} from './daemon.mjs';
 import {makeRuntime} from './runtime.mjs';
 import {launchUpdate} from './self-update.mjs';
+import {cleanupInterruptedAttachments} from './topic-attachments.mjs';
 import {bindManagement,managementPending,decideCapability,notifyCapabilities,managementThreadIds} from './management.mjs';
 process.umask(0o077);
 const [cmd='help',...args]=process.argv.slice(2);
@@ -159,6 +160,7 @@ async function main(){
   try{
     releaseAppLock=acquireAppLock(root,config.appId,config.domain);
     state=new State(config.stateDir);
+    try{cleanupInterruptedAttachments(config.stateDir)}catch{console.error('Interrupted attachment cache needs local review')}
   }catch(e){releaseAppLock?.();throw e}
   const identity={appId:config.appId,domain:config.domain,runtime:config.runtime.type,command:config.runtime.command,projects:config.projects.map(p=>({chatId:p.chatId,workspace:p.workspace,ownerOpenId:p.ownerOpenId})).sort((a,b)=>a.chatId.localeCompare(b.chatId))};
   const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');

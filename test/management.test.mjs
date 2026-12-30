@@ -11,7 +11,7 @@ function fixture(t,{enabled=false,runtime='codex'}={}){
  const dir=fs.mkdtempSync(path.join(testRoot,'management-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const stateDir=path.join(dir,'.state'),workspace=path.join(dir,'workspace');fs.mkdirSync(stateDir);fs.mkdirSync(workspace);
  const config={stateDir,runtime:{type:runtime,authMode:'existing',command:'codex'},projects:[{chatId:'oc_fixture',name:'Fixture',threadContext:{enabled,threadIds:[]}}]};
- fs.copyFileSync(path.join(projectRoot,'capabilities.json'),path.join(dir,'capabilities.json'));
+ const manifest=JSON.parse(fs.readFileSync(path.join(projectRoot,'capabilities.json'),'utf8'));manifest.capabilities=manifest.capabilities.filter(c=>c.id==='project-thread-context');fs.writeFileSync(path.join(dir,'capabilities.json'),JSON.stringify(manifest));
  return {dir,stateDir,workspace,config,root:dir};
 }
 test('new consent capability is pending, never enables it; existing explicit permission is recognized',t=>{

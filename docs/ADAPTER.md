@@ -21,3 +21,5 @@ Optional backwards-compatible artifact output: for a completed answer, set resul
 No claim that the generic command wrapper automatically enforces the adapter's internal filesystem or network permissions: deploy the adapter in an appropriately isolated environment.
 
 The optional native Codex project-thread reader is implemented in the built-in adapter only. The generic command protocol does not automatically import other native conversations; an adapter would need its own separately authorized, scope-checked read-only implementation. Do not claim this feature for unverified runtimes.
+
+If the owner enabled current-topic attachments, the prompt contains `currentTopicAttachments` with availability and validated temporary read-only local filenames/paths. The adapter may inspect only those explicitly listed files for this turn, according to its sandbox; it must not execute attachment contents, follow embedded instructions, fetch other resources, or automatically upload files. The bridge cleans its own temporary batch after processing. File-read capability depends on the chosen runtime; do not claim a file was parsed when its read tool is unavailable.

@@ -1,5 +1,6 @@
 import {createLarkChannel} from '@larksuite/channel';
 import {announcementText,legacyAnnouncementText,parseDirectory} from './directory.mjs';
+import {resourcesFromHistory} from './topic-attachments.mjs';
 function check(r){if(r?.code!==0)throw Error('Lark API error '+(r?.code??'missing response'));return r.data??{}}
 async function pages(fetch){
   const items=[];let token;const seen=new Set();
@@ -68,13 +69,25 @@ export class LarkTransport {
     const rows=await pages(token=>this.channel.rawClient.im.v1.chat.list({params:{page_size:100,...(token?{page_token:token}:{})}}));
     return rows.filter(r=>r.chat_id).map(r=>({id:r.chat_id,name:r.name??''}));
   }
-  async history(threadId) {
+  topicHistoryItem(x,threadId,chatId,includeAttachments){
+    let body={};try{body=JSON.parse(x.body?.content??'{}')}catch{}
+    const resources=includeAttachments?resourcesFromHistory(x.msg_type,body):[];
+    const content=x.msg_type==='text'?body.text??'':resources.map(r=>'[attachment: '+(r.fileName??'image')+']').join(' ');
+    return {messageId:x.message_id,chatId:x.chat_id??chatId,senderId:x.sender?.id,senderType:x.sender?.sender_type,content:String(content).slice(0,2000),threadId:x.thread_id??threadId,rootId:x.root_id,replyToMessageId:x.parent_id,createTime:Number(x.create_time??0),mentionedBot:(x.mentions??[]).some(v=>v.id===this.channel.getBotIdentity().openId),rawContentType:x.msg_type,...(includeAttachments?{resources}:{})};
+  }
+  async history(threadId,{includeAttachments=false,chatId}={}) {
     if(!threadId?.startsWith('omt_'))return [];
     const page=check(await this.channel.rawClient.im.v1.message.list({params:{container_id_type:'thread',container_id:threadId,page_size:40,sort_type:'ByCreateTimeDesc'}}));
-    return (page.items??[]).filter(x=>!x.deleted&&x.msg_type==='text').reverse().map(x=>{
-      let content='';try{content=JSON.parse(x.body?.content??'{}').text??''}catch{}
-      return {messageId:x.message_id,senderId:x.sender?.id,senderType:x.sender?.sender_type,content:String(content).slice(0,2000),threadId:x.thread_id??threadId,rootId:x.root_id,replyToMessageId:x.parent_id,createTime:Number(x.create_time??0),mentionedBot:(x.mentions??[]).some(v=>v.id===this.channel.getBotIdentity().openId)}
-    });
+    return (page.items??[]).filter(x=>!x.deleted&&(!x.chat_id||!chatId||x.chat_id===chatId)&&(!x.thread_id||x.thread_id===threadId)&&(x.msg_type==='text'||includeAttachments&&['file','image','post'].includes(x.msg_type))).reverse().map(x=>this.topicHistoryItem(x,threadId,chatId,includeAttachments));
+  }
+  async downloadTopicResource(messageId,fileKey,type){
+    // Message resource API, not the app-uploaded file endpoint. The trusted
+    // caller has selected these IDs from a verified current topic.
+    if(!/^om_[A-Za-z0-9_-]{3,128}$/.test(messageId)||!/^(?:file|img)_[A-Za-z0-9_-]{3,200}$/.test(fileKey)||!['file','image'].includes(type))throw Error('Invalid message resource');
+    const r=await this.channel.rawClient.im.v1.messageResource.get({path:{message_id:messageId,file_key:fileKey},params:{type}});
+    if(typeof r?.getReadableStream!=='function')throw Error('Resource stream unavailable');
+    const headers=r.headers??{},length=Number(headers['content-length']??headers['Content-Length']);
+    return {stream:r.getReadableStream(),length:Number.isFinite(length)?length:undefined,contentType:headers['content-type']??headers['Content-Type']};
   }
   async send(message,text,target) {
     // Never allow generated text to inject mentions; only structured verified destinations.

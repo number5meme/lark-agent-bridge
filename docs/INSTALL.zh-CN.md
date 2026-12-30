@@ -91,6 +91,8 @@ Codex 默认通过当前执行环境的 `CODEX_THREAD_ID` 获取原线程并验�
 
 对 `management:pending` 中真正需要用户确认的新能力，向用户说明具体权限和可选范围。默认关闭；只在用户直接选择后修改本地对应配置，并用 `npm run management:decide -- --chat=oc_... --capability=project-thread-context --decision=enabled`（实际已启用后）或 `--decision=declined` 记录决定。群内 @Bot 更新代码不代表允许新权限。普通修复不询问，已决定的能力不重复询问。更新后 Codex 会尝试在原管理线程发起通知，忙碌/无法确认时保留待确认队列（macOS 可提示本地通知）；不改变原线程模型、沙箱或权限，不另外新建会话。管理线程不进入 Bot 可读的项目对话范围。原已有版本升级后尚未绑定的，仅需在原安装线程执行一次绑定。
 
+**可选：读取当前话题相关附件。** 新增能力 `topic-attachments` 默认关闭，在原安装/管理线程询问本机用户是否启用。仅在用户确认后，将相应项目的 `topicAttachments` 设为 `true`，执行 `npm run management:decide -- --chat=oc_... --capability=topic-attachments --decision=enabled`，重启 Bot 并核验；不启用则记录 `declined`。已有消息只读权限可下载相关消息资源，不额外申请云盘或文档权限。用户在当前话题回复附件并 @Bot、点名附件或要求查看当前上下文的附件时，才按需在 Bridge 自己的 `.state/attachments/` 临时保存文件；不扫全群、不补抓历史附件、不打开云文档链接。支持 PDF、DOCX、XLSX、PPTX、UTF-8 文本与常见图片，单次最多 5 个、单个 20 MiB、总计 40 MiB，实际解析能力取决于 Agent 的只读工具。不执行文件内指令、宏或程序，不自动上传，任务结束清理临时文件。详见 [README](../README.md#optional-current-topic-attachments)。
+
 ### 6. 启动与确认
 
 ```sh

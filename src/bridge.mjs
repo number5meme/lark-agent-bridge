@@ -2,8 +2,9 @@ import {saveArtifacts} from './artifacts.mjs';
 import {reconcileContextScopes} from './thread-context.mjs';
 import {isUpdateCommand} from './self-update.mjs';
 import {managementThreadIds,reconcileManagementExclusions} from './management.mjs';
+import {normalizeResources,prepareTopicAttachments,reconcileAttachmentScopes} from './topic-attachments.mjs';
 const kind=m=>m.senderIsBot===true||['bot','app'].includes(m.senderType)?'bot':m.senderType==='user'?'human':'unknown';
-const mini=m=>({messageId:m.messageId,chatId:m.chatId,chatType:m.chatType,chatMode:m.chatMode,threadId:m.threadId,rootId:m.rootId,replyToMessageId:m.replyToMessageId,senderId:m.senderId,senderType:m.senderType,senderIsBot:m.senderIsBot,mentionedBot:m.mentionedBot===true,content:String(m.content??'').slice(0,6000),createTime:m.createTime??Date.now()});
+const mini=m=>({messageId:m.messageId,chatId:m.chatId,chatType:m.chatType,chatMode:m.chatMode,threadId:m.threadId,rootId:m.rootId,replyToMessageId:m.replyToMessageId,senderId:m.senderId,senderType:m.senderType,senderIsBot:m.senderIsBot,mentionedBot:m.mentionedBot===true,resources:['file','image','post'].includes(m.rawContentType)?normalizeResources(m.resources):[],content:String(m.content??'').slice(0,6000),createTime:m.createTime??Date.now()});
 const sameTopic=(t,m)=>t.chatId===m.chatId&&(t.rootId===(m.rootId??m.messageId)||(m.threadId&&t.threadId===m.threadId)||(t.pending?.questionId&&t.pending.questionId===m.replyToMessageId));
 const safeOutput=(text)=>!/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\b)/.test(text);
 export class Bridge {
@@ -13,6 +14,7 @@ export class Bridge {
     // One bridge-owned worker session per configured project group.
     this.state.data.projectSessions??={};
     reconcileContextScopes(this.state.data,config.projects);
+    reconcileAttachmentScopes(this.state.data,config.projects);
     if(config.stateDir)reconcileManagementExclusions(this.state.data,config.projects,managementThreadIds(config.stateDir));
     const sessions=this.state.data.projectSessions;
     for(const p of config.projects){
@@ -30,7 +32,7 @@ export class Bridge {
   topicFor(m){return Object.values(this.state.data.topics).find(t=>sameTopic(t,m))}
   accept(raw) {
     const m=mini(raw),p=this.projects.get(m.chatId);
-    if(!p||m.chatType!=='group'||!m.messageId||!m.senderId||m.senderId===this.botId||kind(m)==='unknown'||!m.content.trim())return false;
+    if(!p||m.chatType!=='group'||!m.messageId||!m.senderId||m.senderId===this.botId||kind(m)==='unknown'||!m.content.trim()&&!m.resources.length)return false;
     if(m.chatMode!=='topic'&&!m.threadId)return false; // group topics required for isolation
     if(kind(m)==='human'&&p.allowedUserOpenIds?.length&&!p.allowedUserOpenIds.includes(m.senderId)&&m.senderId!==p.ownerOpenId)return false;
     const id=m.chatId+':'+m.messageId;if(this.state.data.jobs[id])return false;
@@ -90,7 +92,7 @@ export class Bridge {
     else t.originMessage=m;
     j.status='running';t.status='running';t.turns++;this.state.save();
     this.active=new AbortController();
-    let stage='directory',verified=false;
+    let stage='directory',verified=false,attachmentContext;
     try {
       const {entries,roster}=await this.transport.directory(t.chatId);
       stage='sender_verification';
@@ -100,7 +102,11 @@ export class Bridge {
       const owner=roster.find(x=>!x.isBot&&x.id===p.ownerOpenId);
       if(!owner?.name)throw Error('Configured owner not present in group');
       verified=true;stage='history';
-      const history=await this.transport.history(t.threadId);
+      const history=await this.transport.history(t.threadId,{chatId:t.chatId,includeAttachments:p.topicAttachments===true});
+      stage='attachment';
+      try{
+        attachmentContext=await prepareTopicAttachments({enabled:p.topicAttachments===true,stateDir:this.config.stateDir,message:m,history,origin:j.continuation?t.originMessage:null,threadId:t.threadId,download:this.transport.downloadTopicResource?.bind(this.transport),signal:this.active.signal});
+      }catch(e){if(this.active.signal.aborted)throw e;attachmentContext={status:'unavailable',files:[],failures:[]}}
       stage='runtime';
       // A local owner may bind/rebind while the receiver is online. Retire the
       // previous context-bearing worker before reading anything in the new scope.
@@ -114,7 +120,7 @@ export class Bridge {
         t.sessionId=sessionId;
         this.state.save();
       };
-      const out=await this.runtime.run({project:p,message:m,history,directory:entries.map(({name,owner,role})=>({name,owner,role})),pending:pending?{kind:pending.kind,question:pending.question}:null,sessionId:this.state.data.projectSessions[t.chatId]??null,excludedThreadIds:[...Object.values(this.state.data.projectSessions),...(this.state.data.retiredContextSessions??[]),...managementIds]},{signal:this.active.signal,onSession:rememberSession});
+      const out=await this.runtime.run({project:p,message:m,history,attachmentContext:attachmentContext?{status:attachmentContext.status,files:attachmentContext.files,failures:attachmentContext.failures}:undefined,directory:entries.map(({name,owner,role})=>({name,owner,role})),pending:pending?{kind:pending.kind,question:pending.question}:null,sessionId:this.state.data.projectSessions[t.chatId]??null,excludedThreadIds:[...Object.values(this.state.data.projectSessions),...(this.state.data.retiredContextSessions??[]),...managementIds]},{signal:this.active.signal,onSession:rememberSession});
       rememberSession(out.sessionId);
       stage='output_validation';
       let {kind:action,text,target:name}=out.result;
@@ -157,11 +163,11 @@ export class Bridge {
         t.status=j.status;this.state.save();
       }
       console.error('Job '+j.status+' ('+j.errorCode+'); inspect local bot status');
-    }finally{this.active=null}
+    }finally{try{attachmentContext?.cleanup?.()}catch{console.error('Attachment cleanup needs local review')}this.active=null}
   }
   async reconcilePending(){
     for(const t of Object.values(this.state.data.topics).filter(x=>x.pending&&!x.pending.claimedBy&&x.threadId).slice(0,20)){
-      try{const history=await this.transport.history(t.threadId);for(const h of history){if(h.senderId!==t.pending?.expectedSender||(!h.replyToMessageId&&h.createTime<(t.pending?.createdAt??Date.now())))continue;this.accept({...h,chatId:t.chatId,chatType:'group',chatMode:'topic',threadId:t.threadId,rootId:t.rootId});}}catch{console.error('Pending history check unavailable');}
+      try{const history=await this.transport.history(t.threadId,{chatId:t.chatId,includeAttachments:this.projects.get(t.chatId)?.topicAttachments===true});for(const h of history){if(h.senderId!==t.pending?.expectedSender||(!h.replyToMessageId&&h.createTime<(t.pending?.createdAt??Date.now())))continue;this.accept({...h,chatId:t.chatId,chatType:'group',chatMode:'topic',threadId:t.threadId,rootId:t.rootId});}}catch{console.error('Pending history check unavailable');}
     }
   }
   pause(){this.paused=true;}

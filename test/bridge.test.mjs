@@ -121,3 +121,18 @@ test('local project can opt out of remote maintenance without affecting collabor
   const m=event({senderId:'ou_alice',senderType:'user',senderIsBot:false,rawContentType:'text',content:'更新 Bridge'});
   assert(!f.bridge.accept(m));assert(f.bridge.accept({...m,messageId:'om_ordinary',content:'Can API do 4K?'}));await f.bridge.drain();assert.equal(f.calls.length,1);
 });
+
+test('verified topic request gets temporary local attachment, no group scan or file writes outside Bridge',async t=>{
+ const f=fixture(t);f.bridge.config.stateDir=f.dir;
+ const p={...project,topicAttachments:true};f.bridge.projects.set('oc_group',p);f.bridge.config.projects=[p];
+ const downloads=[];
+ f.transport.history=async(id,opts)=>{assert.equal(id,'omt_topic');assert.equal(opts.chatId,'oc_group');return [{messageId:'om_file',chatId:'oc_group',threadId:'omt_topic',content:'[attachment: report.pdf]',resources:[{type:'file',fileKey:'file_fixture',fileName:'report.pdf'}]}]};
+ const {Readable}=await import('node:stream');
+ f.transport.downloadTopicResource=async(...args)=>{downloads.push(args);return {stream:Readable.from([Buffer.from('%PDF-1.4\nfixture')])}};
+ let saved;
+ f.runtime.run=async ctx=>{f.calls.push(ctx);assert.equal(ctx.attachmentContext.status,'available');saved=ctx.attachmentContext.files[0].path;assert(fs.existsSync(saved));return {sessionId:'fixture-worker',result:result('answer','Reviewed attachment')}};
+ assert(!f.bridge.accept(event({mentionedBot:false,content:'查看附件'})));
+ assert.equal(downloads.length,0);
+ assert(f.bridge.accept(event({content:'查看 report.pdf',replyToMessageId:'om_file'})));await f.bridge.drain();
+ assert.equal(downloads.length,1);assert.equal(downloads[0][0],'om_file');assert(!fs.existsSync(saved));assert.equal(f.sends[0].text,'Reviewed attachment');
+});
