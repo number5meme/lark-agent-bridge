@@ -1,12 +1,13 @@
 import {saveArtifacts} from './artifacts.mjs';
 import {reconcileContextScopes} from './thread-context.mjs';
+import {isUpdateCommand} from './self-update.mjs';
 const kind=m=>m.senderIsBot===true||['bot','app'].includes(m.senderType)?'bot':m.senderType==='user'?'human':'unknown';
 const mini=m=>({messageId:m.messageId,chatId:m.chatId,chatType:m.chatType,chatMode:m.chatMode,threadId:m.threadId,rootId:m.rootId,replyToMessageId:m.replyToMessageId,senderId:m.senderId,senderType:m.senderType,senderIsBot:m.senderIsBot,mentionedBot:m.mentionedBot===true,content:String(m.content??'').slice(0,6000),createTime:m.createTime??Date.now()});
 const sameTopic=(t,m)=>t.chatId===m.chatId&&(t.rootId===(m.rootId??m.messageId)||(m.threadId&&t.threadId===m.threadId)||(t.pending?.questionId&&t.pending.questionId===m.replyToMessageId));
 const safeOutput=(text)=>!/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\b)/.test(text);
 export class Bridge {
-  constructor({config,state,runtime,transport,botId,artifactRoot}){
-    Object.assign(this,{config,state,runtime,transport,botId,artifactRoot});
+  constructor({config,state,runtime,transport,botId,artifactRoot,maintenance}){
+    Object.assign(this,{config,state,runtime,transport,botId,artifactRoot,maintenance});
     this.projects=new Map(config.projects.map(p=>[p.chatId,p]));
     // One bridge-owned worker session per configured project group.
     this.state.data.projectSessions??={};
@@ -22,7 +23,7 @@ export class Bridge {
     }
     if(new Set(Object.values(sessions)).size!==Object.keys(sessions).length)throw Error('Worker session shared across different project groups');
     this.state.save();
-    this.tail=Promise.resolve();this.active=null;
+    this.tail=Promise.resolve();this.active=null;this.paused=false;
   }
   topicFor(m){return Object.values(this.state.data.topics).find(t=>sameTopic(t,m))}
   accept(raw) {
@@ -31,6 +32,13 @@ export class Bridge {
     if(m.chatMode!=='topic'&&!m.threadId)return false; // group topics required for isolation
     if(kind(m)==='human'&&p.allowedUserOpenIds?.length&&!p.allowedUserOpenIds.includes(m.senderId)&&m.senderId!==p.ownerOpenId)return false;
     const id=m.chatId+':'+m.messageId;if(this.state.data.jobs[id])return false;
+    if(isUpdateCommand(raw)){
+      // Verified humans in an authorized group may issue the fixed maintenance
+      // command. Do not route it through model tools or consume a topic turn.
+      if(kind(m)!=='human'||p.remoteUpdates===false||!this.maintenance)return false;
+      this.state.data.jobs[id]={id,message:m,maintenance:'update',status:'queued',receivedAt:Date.now()};
+      this.state.save();this.enqueue(id);return true;
+    }
     let t=this.topicFor(m);
     const pending=t?.pending;
     const continuation=Boolean(pending&&pending.expectedSender===m.senderId&&pending.kind===kind(m)&&((m.replyToMessageId===pending.questionId)||(pending.kind==='human'&&sameTopic(t,m))));
@@ -51,8 +59,26 @@ export class Bridge {
   enqueue(id){this.tail=this.tail.then(()=>this.process(id)).catch(()=>console.error('Bridge processing error; inspect local status'))}
   restore(){for(const j of Object.values(this.state.data.jobs))if(j.status==='queued')this.enqueue(j.id)}
   async drain(){await this.tail}
+  async processMaintenance(j){
+    const m=j.message,p=this.projects.get(m.chatId);
+    j.status='running';this.state.save();
+    try{
+      if(!p||p.remoteUpdates===false||kind(m)!=='human'||m.mentionedBot!==true||p.allowedUserOpenIds?.length&&!p.allowedUserOpenIds.includes(m.senderId)&&m.senderId!==p.ownerOpenId)throw Error('Unapproved maintenance caller');
+      const members=await this.transport.members(m.chatId);
+      if(!members.some(x=>!x.isBot&&x.id===m.senderId)||!members.some(x=>!x.isBot&&x.id===p.ownerOpenId))throw Error('Unverified maintenance caller');
+      j.status='sending';this.state.save();
+      j.replyId=await this.transport.send(m,'收到 Bridge 更新请求，正在核对官方仓库并检查新版本。',null);
+      await this.maintenance(m);
+      j.status='complete';this.state.save();
+    }catch{
+      const acknowledged=Boolean(j.replyId);
+      j.status=j.status==='sending'&&!acknowledged?'uncertain':'failed';j.errorCode='maintenance';this.state.save();
+      if(acknowledged)try{await this.transport.send(m,'未能启动 Bridge 更新，请检查本机 Bot 状态。',null)}catch{}
+    }
+  }
   async process(id){
-    const j=this.state.data.jobs[id];if(!j||j.status!=='queued')return;
+    const j=this.state.data.jobs[id];if(this.paused||!j||j.status!=='queued')return;
+    if(j.maintenance==='update'){await this.processMaintenance(j);return}
     const t=this.state.data.topics[j.topicKey],p=this.projects.get(t.chatId),m=j.message;
     if(!p){j.status='failed';this.state.save();return}
     if(t.pending&&(!j.continuation||t.pending.claimedBy!==id)){j.status='superseded';this.state.save();return}
@@ -132,5 +158,6 @@ export class Bridge {
       try{const history=await this.transport.history(t.threadId);for(const h of history){if(h.senderId!==t.pending?.expectedSender||(!h.replyToMessageId&&h.createTime<(t.pending?.createdAt??Date.now())))continue;this.accept({...h,chatId:t.chatId,chatType:'group',chatMode:'topic',threadId:t.threadId,rootId:t.rootId});}}catch{console.error('Pending history check unavailable');}
     }
   }
+  pause(){this.paused=true;}
   cancel(){this.active?.abort();}
 }

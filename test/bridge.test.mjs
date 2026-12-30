@@ -88,3 +88,36 @@ test('malformed artifact cannot write outside the project or silently succeed',a
   assert.equal(fs.existsSync(path.join(f.dir,'artifacts')),false);
   assert.match(f.sends[0].text,/处理失败/);
 });
+
+test('all authorized human members can @ update without invoking Agent or altering topic session',async t=>{
+  const f=fixture(t);const updates=[];
+  f.bridge.maintenance=async m=>updates.push(m);
+  f.transport.members=async()=>roster.filter(x=>!x.isBot);
+  const m=event({messageId:'om_update',senderId:'ou_alice',senderType:'user',senderIsBot:false,rawContentType:'text',content:'更新 Bridge'});
+  assert(f.bridge.accept(m));assert(!f.bridge.accept(m));await f.bridge.drain();
+  assert.equal(updates.length,1);assert.equal(f.calls.length,0);assert.match(f.sends[0].text,/更新请求/);
+  assert.equal(Object.keys(f.state.data.topics).length,0);assert.equal(f.state.data.jobs['oc_group:om_update'].status,'complete');
+});
+test('maintenance rejects bots, nonmembers and unapproved groups; no implicit trigger',async t=>{
+  const f=fixture(t);const updates=[];
+  f.bridge.maintenance=async m=>updates.push(m);
+  f.transport.members=async()=>roster.filter(x=>!x.isBot);
+  const m=event({messageId:'om_bot_update',rawContentType:'text',content:'更新 Bridge'});
+  assert(!f.bridge.accept(m));assert(!f.bridge.accept({...m,chatId:'oc_other'}));
+  assert(f.bridge.accept({...m,messageId:'om_unknown_update',senderId:'ou_unknown',senderType:'user',senderIsBot:false}));
+  await f.bridge.drain();assert.equal(updates.length,0);assert.equal(f.sends.length,0);assert.equal(f.calls.length,0);
+});
+test('pausing before restart preserves queued work for the next receiver',async t=>{
+  const f=fixture(t);f.bridge.pause();
+  assert(f.bridge.accept(event()));await f.bridge.drain();assert.equal(f.calls.length,0);
+  assert.equal(f.state.data.jobs['oc_group:om_q1'].status,'queued');
+  const restarted=new Bridge({config:{projects:[project]},state:f.state,runtime:f.runtime,transport:f.transport,botId:'ou_self'});
+  restarted.restore();await restarted.drain();assert.equal(f.calls.length,1);assert.equal(f.state.data.jobs['oc_group:om_q1'].status,'complete');
+});
+
+test('local project can opt out of remote maintenance without affecting collaboration',async t=>{
+  const f=fixture(t);f.bridge.maintenance=async()=>{throw Error('must not execute')};
+  f.bridge.projects.set('oc_group',{...project,remoteUpdates:false});
+  const m=event({senderId:'ou_alice',senderType:'user',senderIsBot:false,rawContentType:'text',content:'更新 Bridge'});
+  assert(!f.bridge.accept(m));assert(f.bridge.accept({...m,messageId:'om_ordinary',content:'Can API do 4K?'}));await f.bridge.drain();assert.equal(f.calls.length,1);
+});

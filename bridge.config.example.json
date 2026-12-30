@@ -18,6 +18,7 @@
     "allowedUserOpenIds": [],
     "maxTurnsPerTopic": 20,
     "maxHandoffsPerTopic": 3,
+    "remoteUpdates": true,
     "threadContext": {"enabled": false, "mode": "selected", "threadIds": []}
   }]
 }

@@ -11,6 +11,7 @@ import {Bridge} from './bridge.mjs';
 import {LarkTransport} from './lark.mjs';
 import {botStatus,launchBackground,stopBackground,workerControl,acquireAppLock} from './daemon.mjs';
 import {makeRuntime} from './runtime.mjs';
+import {launchUpdate} from './self-update.mjs';
 process.umask(0o077);
 const [cmd='help',...args]=process.argv.slice(2);
 const flags=args.filter(x=>x.startsWith('--'));
@@ -151,9 +152,10 @@ async function main(){
   state.data.binding=binding;state.save();
   let bridge,control,connectPromise,stopping=false,reconcileTimer;
   const early=[];
-  async function stop(){
+  async function stop({drainCurrent=false}={}){
     if(stopping)return;stopping=true;control?.stopping();clearInterval(reconcileTimer);
-    bridge?.cancel();await connectPromise?.catch(()=>{});await transport.close().catch(()=>{});await bridge?.drain();control?.close();state.close();releaseAppLock();
+    bridge?.pause();if(!drainCurrent)bridge?.cancel();
+    await connectPromise?.catch(()=>{});await bridge?.drain();await transport.close().catch(()=>{});control?.close();state.close();releaseAppLock();
   }
   process.once('SIGINT',()=>void stop());process.once('SIGTERM',()=>void stop());
   try{
@@ -161,7 +163,7 @@ async function main(){
     connectPromise=transport.connect(m=>{if(stopping)return;if(!bridge){if(early.length<200)early.push(m);return}bridge.accept(m)});
     const bot=await connectPromise;
     if(stopping)return;
-    bridge=new Bridge({config,state,runtime:makeRuntime(config,config.stateDir),transport,botId:bot.openId});
+    bridge=new Bridge({config,state,runtime:makeRuntime(config,config.stateDir),transport,botId:bot.openId,maintenance:m=>launchUpdate(root,configFile(),m)});
     bridge.restore();for(const m of early)bridge.accept(m);
     void bridge.reconcilePending();reconcileTimer=setInterval(()=>void bridge.reconcilePending(),60000);reconcileTimer.unref();
     control.ready();

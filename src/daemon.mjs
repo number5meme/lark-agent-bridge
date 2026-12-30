@@ -61,7 +61,7 @@ export function workerControl(dir,onStop,{connectionState}={}){
       }
       if(Date.now()-lastHeartbeat>10000)update(phase);
       const q=json(dir,'bot-stop.json');
-      if(q?.token===token&&!stopping){stopping=true;update('stopping');Promise.resolve(onStop()).catch(()=>console.error('Bot shutdown failed'))}
+      if(q?.token===token&&!stopping){stopping=true;update('stopping');Promise.resolve(onStop({drainCurrent:q.drainCurrent===true})).catch(()=>console.error('Bot shutdown failed'))}
     }catch{console.error('Bot control check failed')}
   },500);
   // A live control loop keeps the lightweight receiver running until asked to stop.
@@ -98,13 +98,13 @@ export async function launchBackground(dir,command,args,{cwd,env=process.env,tim
   }while(Date.now()<deadline);
   return status.status==='stopped'?{status:'unknown',reason:'Startup not confirmed; inspect bridge.log locally'}:status;
 }
-export async function stopBackground(dir,{timeoutMs=30000}={}){
+export async function stopBackground(dir,{timeoutMs=30000,drainCurrent=false}={}){
   const status=botStatus(dir);
   if(status.status==='stopped'){if(status.staleLock)clearDeadLock(dir);return botStatus(dir)}
   if(!['starting','ready','reconnecting','disconnected','stopping'].includes(status.status))return {...status,reason:'Cannot safely stop an unmanaged or unverified process; use its original terminal'};
   const ctl=json(dir,'bot-control.json');
   if(ctl?.pid!==status.pid||typeof ctl.token!=='string')return botStatus(dir);
-  write(dir,'bot-stop.json',{token:ctl.token});
+  write(dir,'bot-stop.json',{token:ctl.token,drainCurrent});
   const deadline=Date.now()+timeoutMs;
   do{
     await delay(150);
