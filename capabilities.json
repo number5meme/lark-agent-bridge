@@ -5,11 +5,11 @@
       "id": "project-thread-context",
       "permissionRevision": 1,
       "title": "读取其他项目线程的上下文",
-      "description": "允许 Bot 为指定可信 Lark 群，从授权的其他 Codex 线程提取业务决策和进度摘要；不修改原线程，不转发原始聊天记录。",
+      "description": "允许 Bot 为指定可信 Lark 群，从授权的其他 Codex 线程提取业务决策和进度摘要。如果项目有多个 Agent 并行工作，或业务讨论分布在部署 Bridge 的 Agent 以外的线程，要回答跨任务的项目级问题，应选择整个当前项目工作区（包含今后新增的合资格线程），而不是只选安装线程或单个开发线程。仅按问题相关性检索，不修改原线程，不转发原始聊天记录。当前仅支持复用既有认证的 Codex，其他客户端的聊天记录不会自动进入授权范围。",
       "choices": [
         "暂不开启",
-        "指定线程（不限数量）",
-        "整个当前工作区"
+        "指定线程（不限数量，适合职责限定的 Bot）",
+        "整个当前项目工作区（多 Agent 协作推荐）"
       ],
       "appliesTo": "codex-existing",
       "recognizeExisting": true
