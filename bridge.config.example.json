@@ -17,6 +17,7 @@
     "role": "Backend",
     "allowedUserOpenIds": [],
     "maxTurnsPerTopic": 20,
-    "maxHandoffsPerTopic": 3
+    "maxHandoffsPerTopic": 3,
+    "threadContext": {"enabled": false, "threadIds": []}
   }]
 }

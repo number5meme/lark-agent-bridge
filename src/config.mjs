@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {configPath,statePath,projectRoot} from './project-path.mjs';
+import {normalizeThreadContext} from './thread-context.mjs';
 export const isId = (v,p) => typeof v === 'string' && new RegExp('^'+p+'_[A-Za-z0-9_-]{3,128}$').test(v) && !v.includes('REPLACE');
 export function loadConfig(file='bridge.config.json', env=process.env, root=projectRoot) {
   const c=JSON.parse(fs.readFileSync(configPath(file,root),'utf8'));
@@ -19,7 +20,7 @@ export function loadConfig(file='bridge.config.json', env=process.env, root=proj
     if (!p.role||!p.name) throw Error('Project name and role required');
     const allowed=p.allowedUserOpenIds??[];
     if (!Array.isArray(allowed)||allowed.some(x=>!isId(x,'ou'))) throw Error('Invalid allowedUserOpenIds');
-    return {...p,workspace:fs.realpathSync(p.workspace),allowedUserOpenIds:allowed,maxTurnsPerTopic:Math.min(50,Math.max(1,p.maxTurnsPerTopic??20)),maxHandoffsPerTopic:Math.min(8,Math.max(0,p.maxHandoffsPerTopic??3))};
+    return {...p,threadContext:normalizeThreadContext(p.threadContext,c.runtime),workspace:fs.realpathSync(p.workspace),allowedUserOpenIds:allowed,maxTurnsPerTopic:Math.min(50,Math.max(1,p.maxTurnsPerTopic??20)),maxHandoffsPerTopic:Math.min(8,Math.max(0,p.maxHandoffsPerTopic??3))};
   });
   c.stateDir=statePath(c.stateDir??'.state',root);
   c.runtime.timeoutSeconds=Math.min(900,Math.max(10,c.runtime.timeoutSeconds??180));

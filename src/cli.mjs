@@ -97,9 +97,21 @@ async function main(){
     console.log(JSON.stringify({projectSessions:state.projectSessions??{},topics:Object.values(state.topics).map(t=>({key:t.key,status:t.status,turns:t.turns,handoffs:t.handoffs})),jobs:Object.values(state.jobs).map(({id,status,errorCode,receivedAt})=>({id,status,errorCode,receivedAt}))},null,2));
     return;
   }
-  if(!['start','doctor','login'].includes(cmd)){console.log('Usage: node src/cli.mjs init|credentials|discover|event:verify|doctor|login|start|status|bot:start|bot:stop|bot:status [config.json]');return}
+  if(!['start','doctor','login','threads'].includes(cmd)){console.log('Usage: node src/cli.mjs init|credentials|discover|event:verify|doctor|login|threads|start|status|bot:start|bot:stop|bot:status [config.json]');return}
   const config=loadConfig(configFile());
   fs.mkdirSync(config.stateDir,{recursive:true,mode:0o700});
+  if(cmd==='threads'){
+    if(config.runtime.type!=='codex'||config.runtime.authMode==='isolated')throw Error('Thread discovery requires existing Codex authentication');
+    const project=chatId?config.projects.find(p=>p.chatId===chatId):config.projects.length===1?config.projects[0]:null;
+    if(!project)throw Error('Select one configured project with --chat');
+    const stateFile=confinedPath(config.stateDir,'state.json');
+    const state=fs.existsSync(stateFile)?JSON.parse(fs.readFileSync(stateFile,'utf8')):{};
+    const excluded=[...Object.values(state.projectSessions??{}),...(state.retiredContextSessions??[]),...Object.values(state.topics??{}).map(t=>t.sessionId)].filter(Boolean);
+    const rt=makeRuntime(config,config.stateDir);
+    const threads=await rt.discoverThreads(project.workspace,excluded);
+    console.log(JSON.stringify({project:project.name,threads:threads.map(t=>({...t,approved:project.threadContext.threadIds.includes(t.id.toLowerCase())}))},null,2));
+    return;
+  }
   if(cmd==='login'){
     if(config.runtime.type!=='codex')throw Error('Configured runtime does not use Codex login');
     const rt=makeRuntime(config,config.stateDir);

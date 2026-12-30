@@ -1,4 +1,5 @@
 import {saveArtifacts} from './artifacts.mjs';
+import {reconcileContextScopes} from './thread-context.mjs';
 const kind=m=>m.senderIsBot===true||['bot','app'].includes(m.senderType)?'bot':m.senderType==='user'?'human':'unknown';
 const mini=m=>({messageId:m.messageId,chatId:m.chatId,chatType:m.chatType,chatMode:m.chatMode,threadId:m.threadId,rootId:m.rootId,replyToMessageId:m.replyToMessageId,senderId:m.senderId,senderType:m.senderType,senderIsBot:m.senderIsBot,mentionedBot:m.mentionedBot===true,content:String(m.content??'').slice(0,6000),createTime:m.createTime??Date.now()});
 const sameTopic=(t,m)=>t.chatId===m.chatId&&(t.rootId===(m.rootId??m.messageId)||(m.threadId&&t.threadId===m.threadId)||(t.pending?.questionId&&t.pending.questionId===m.replyToMessageId));
@@ -9,6 +10,7 @@ export class Bridge {
     this.projects=new Map(config.projects.map(p=>[p.chatId,p]));
     // One bridge-owned worker session per configured project group.
     this.state.data.projectSessions??={};
+    reconcileContextScopes(this.state.data,config.projects);
     const sessions=this.state.data.projectSessions;
     for(const p of config.projects){
       // Adopt the first already-created worker from the previous per-topic format.
@@ -80,7 +82,7 @@ export class Bridge {
         t.sessionId=sessionId;
         this.state.save();
       };
-      const out=await this.runtime.run({project:p,message:m,history,directory:entries.map(({name,owner,role})=>({name,owner,role})),pending:pending?{kind:pending.kind,question:pending.question}:null,sessionId:this.state.data.projectSessions[t.chatId]??null},{signal:this.active.signal,onSession:rememberSession});
+      const out=await this.runtime.run({project:p,message:m,history,directory:entries.map(({name,owner,role})=>({name,owner,role})),pending:pending?{kind:pending.kind,question:pending.question}:null,sessionId:this.state.data.projectSessions[t.chatId]??null,excludedThreadIds:[...Object.values(this.state.data.projectSessions),...(this.state.data.retiredContextSessions??[])]},{signal:this.active.signal,onSession:rememberSession});
       rememberSession(out.sessionId);
       stage='output_validation';
       let {kind:action,text,target:name}=out.result;

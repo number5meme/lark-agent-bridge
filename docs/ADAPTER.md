@@ -19,3 +19,5 @@ For kind=ask_agent, target is an exact registered bot name. ask_human always goe
 Optional backwards-compatible artifact output: for a completed answer, set result.artifacts to an array of up to five objects with name (simple filename), encoding (utf8 or base64) and content. Omit it or return [] for normal chat/handoff. The runtime stays read-only; the bridge validates and writes fresh local files within artifacts/<chat-id>/turn-*/. See the README for allowed formats and limits. Do not include secrets or auto-upload data.
 
 No claim that the generic command wrapper automatically enforces the adapter's internal filesystem or network permissions: deploy the adapter in an appropriately isolated environment.
+
+The optional native Codex project-thread reader is implemented in the built-in adapter only. The generic command protocol does not automatically import other native conversations; an adapter would need its own separately authorized, scope-checked read-only implementation. Do not claim this feature for unverified runtimes.

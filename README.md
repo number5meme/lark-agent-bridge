@@ -104,6 +104,23 @@ Names must match the Lark group roster exactly; duplicate names are rejected ins
 - Persistent queued jobs and pending questions survive restart. Uncertain running/sending jobs are not silently repeated. Known pending topics are reconciled against recent history periodically; complete recovery of previously unseen offline topics is not yet guaranteed. If needed re-@ the bot after it returns online.
 - Each local instance serializes execution; configured per-topic turn/handoff limits prevent unbounded back-and-forth.
 
+### Optional context from other project threads (Codex)
+
+Disabled by default. With the owner’s separate approval, a trusted group can use decisions and progress from **selected** existing Codex development threads in its exact configured workspace. This never resumes, edits, forks or sends messages to those threads. It uses the existing Codex login and an ephemeral local App Server over stdio (metadata and read-only history RPCs only); no extra login, installation or persistent receiver is required.
+
+From the local Agent, ask to enable project-thread context. First show the owner the group and discover eligible thread metadata locally with `npm run threads -- --chat=oc_...` (one configured group does not require the flag). Use thread names so the owner can select up to five; never ask them to manually find UUIDs or paste transcripts. After explicit approval for the named threads and that group, set the project's private configuration:
+
+```json
+"threadContext": {
+  "enabled": true,
+  "threadIds": ["<approved native Codex thread UUID>"]
+}
+```
+
+Stop/restart the existing Bot to apply changes. Do not change the user's default auth mode; isolated Codex homes and generic adapters do not currently support this reader. The list is filtered to the current account and exact workspace (not sibling/parent directories), with independent workspace and thread-ID checks and exclusion of Bridge-owned sessions. A remote Lark message cannot add IDs or configure this scope.
+
+For each authorized request, relevant text is retrieved from up to eight recent completed turns per approved thread, at most six excerpts of 1,200 characters; only visible text messages, never tool output, attachments or reasoning. The local worker receives bounded untrusted evidence and answers using a project-specific paraphrase, not raw transcripts, IDs or titles. A copy/secret-pattern guard catches obvious leaks, not every possible disclosure. Native worker history may retain these excerpts, as normal prompts do. Changing or disabling the scope retires that group’s old Bridge-created session and starts a fresh one on its next request, preserving queue, credentials and development threads; previously shared information/history cannot be retracted. Access failures fall back to ordinary workspace-only collaboration and must not be represented as a successful thread lookup. No background scanning or cross-project access is authorized.
+
 ## Runtime adapters
 
 **Codex**: specify the absolute CLI executable or command in PATH. The bridge creates and reuses one dedicated session per configured project group, uses structured outputs and a read-only sandbox without interactive escalation. It uses the ordinary Codex authentication by default; check with `codex login status` (using the selected executable) and log in only if not already authenticated. For optional isolation, set `runtime.authMode: "isolated"` and run `node src/cli.mjs login`; the dedicated CODEX_HOME lives in `.state/codex-home/`. Do not change authentication modes for active state; use a new state directory or keep the previous mode (`isolated` for older versions). On macOS ChatGPT may already include a CLI; use that executable if available.
