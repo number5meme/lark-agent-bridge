@@ -6,18 +6,33 @@ import {createInterface} from 'node:readline';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const API_ID_BATCH=100, PAGE_SIZE=100, MAX_READ_THREADS=12, MAX_TURNS=8, MAX_EXCERPTS=6, MAX_CHARS=1200;
 const sensitive=/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-[\w-]{16,}|gh[pousr]_[\w-]{16,}|AKIA[A-Z0-9]{16}|xox[baprs]-[\w-]+|Bearer\s+\S+)|(?:api[_ -]?key|app[_ -]?secret|access[_ -]?token|password|密钥|密码|令牌)\s*[:=：]\s*\S+)/i;
+function isAncestor(parent,workspace){
+  try{
+    const ancestor=fs.realpathSync(parent),child=fs.realpathSync(workspace);
+    const relative=path.relative(ancestor,child);
+    return Boolean(relative)&&relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);
+  }catch{return false}
+}
 function canonicalScope(value){
   if(!value?.enabled)return {enabled:false,threadIds:[]};
-  return value.mode==='workspace'?{enabled:true,mode:'workspace',threadIds:[]}:{enabled:true,mode:'selected',threadIds:[...value.threadIds].map(x=>x.toLowerCase()).sort()};
+  if(value.mode==='workspace')return {enabled:true,mode:'workspace',threadIds:[]};
+  const bindings=Object.entries(value.threadWorkspaces??{}).sort(([a],[b])=>a.localeCompare(b));
+  return {enabled:true,mode:'selected',threadIds:[...value.threadIds].map(x=>x.toLowerCase()).sort(),...(bindings.length?{threadWorkspaces:Object.fromEntries(bindings)}:{})};
 }
-export function normalizeThreadContext(value,runtime) {
+export function normalizeThreadContext(value,runtime,workspace) {
   if(value===undefined)return canonicalScope();
-  const mode=value?.mode??'selected',ids=value?.threadIds??(mode==='workspace'?[]:null);
-  if(!value||typeof value!=='object'||Array.isArray(value)||typeof value.enabled!=='boolean'||!['selected','workspace'].includes(mode)||!Array.isArray(ids)||ids.some(x=>typeof x!=='string'||!uuid.test(x))||new Set(ids.map(x=>x.toLowerCase())).size!==ids.length||mode==='workspace'&&ids.length)
+  const mode=value?.mode??'selected',ids=value?.threadIds??(mode==='workspace'?[]:null),bindings=value?.threadWorkspaces??{};
+  if(!value||typeof value!=='object'||Array.isArray(value)||typeof value.enabled!=='boolean'||!['selected','workspace'].includes(mode)||!Array.isArray(ids)||ids.some(x=>typeof x!=='string'||!uuid.test(x))||new Set(ids.map(x=>x.toLowerCase())).size!==ids.length||mode==='workspace'&&ids.length||!bindings||typeof bindings!=='object'||Array.isArray(bindings))
     throw Error('Invalid project threadContext');
+  const normalized={};
+  for(const [id,dir] of Object.entries(bindings)){
+    const key=id.toLowerCase();
+    if(mode!=='selected'||!value.enabled||!uuid.test(key)||!ids.some(x=>x.toLowerCase()===key)||Object.hasOwn(normalized,key)||typeof dir!=='string'||!path.isAbsolute(dir)||!workspace||!isAncestor(dir,workspace))throw Error('Invalid explicitly approved parent thread workspace');
+    normalized[key]=fs.realpathSync(dir);
+  }
   if(value.enabled&&(runtime.type!=='codex'||runtime.authMode==='isolated'||mode==='selected'&&!ids.length))
     throw Error('Thread context requires existing Codex authentication and an explicit authorized scope');
-  return canonicalScope({enabled:value.enabled,mode,threadIds:ids});
+  return canonicalScope({enabled:value.enabled,mode,threadIds:ids,threadWorkspaces:normalized});
 }
 function sameWorkspace(thread,workspace) {
   try{return typeof thread.cwd==='string'&&path.isAbsolute(thread.cwd)&&fs.realpathSync(thread.cwd)===fs.realpathSync(workspace)}catch{return false}
@@ -61,7 +76,7 @@ async function withReader({command,env,workspace,logDir,signal},fn) {
 }
 const bridgePreview=t=>typeof t.preview==='string'&&/^You are the .{1,300} collaboration agent for .{1,300}\. Answer only questions within this project\./s.test(t.preview);
 const eligible=(t,workspace,excluded)=>typeof t?.id==='string'&&uuid.test(t.id)&&!excluded.has(t.id.toLowerCase())&&!t.ephemeral&&!bridgePreview(t)&&sameWorkspace(t,workspace);
-async function listThreads(request,workspace,{approved,excluded=new Set()}={}){
+async function listThreads(request,workspace,{approved,excluded=new Set(),fallback=true}={}){
   // Both the API and our own response validation enforce the workspace and scope.
   // The API accepts at most 100 IDs per request, NOT per authorization.
   const batches=approved?Array.from({length:Math.ceil(approved.length/API_ID_BATCH)},(_,i)=>approved.slice(i*API_ID_BATCH,(i+1)*API_ID_BATCH)):[null];
@@ -84,13 +99,35 @@ async function listThreads(request,workspace,{approved,excluded=new Set()}={}){
   // Some Codex builds omit legacy, not-yet-indexed sessions from the ID-filtered
   // metadata endpoint. Discover the exact-workspace metadata, retain ONLY the
   // owner's explicit IDs, and never read turns of other threads.
-  if(approved&&approved.some(id=>!results.has(id))){
+  if(fallback&&approved&&approved.some(id=>!results.has(id))){
     const approvedSet=new Set(approved);
     for(const t of await listThreads(request,workspace,{excluded})){
       if(approvedSet.has(t.id.toLowerCase()))results.set(t.id.toLowerCase(),t);
     }
   }
   return [...results.values()].sort((a,b)=>(b.updatedAt??0)-(a.updatedAt??0));
+}
+async function explicitThread(request,id,workspace,excluded){
+  // A local owner already chose this exact ID. Metadata-only fallback is
+  // restricted to it; never enumerate conversations in the parent workspace.
+  const visible=await listThreads(request,workspace,{approved:[id],excluded,fallback:false});
+  if(visible.length)return visible[0];
+  const response=await request('thread/read',{threadId:id,includeTurns:false});
+  const t=response?.thread;
+  const archived=typeof t?.path==='string'&&t.path.split(/[\\/]/).includes('archived_sessions');
+  return !archived&&eligible(t,workspace,excluded)&&t.id.toLowerCase()===id?t:null;
+}
+export async function inspectSelectedThread(options,id,{excluded=[]}={}){
+  if(typeof id!=='string'||!uuid.test(id))throw Error('Invalid thread ID');
+  id=id.toLowerCase();const blocked=new Set(excluded.map(x=>x.toLowerCase()));
+  if(blocked.has(id))throw Error('Bridge-owned thread is not eligible');
+  return withReader(options,async request=>{
+    const response=await request('thread/read',{threadId:id,includeTurns:false}),t=response?.thread;
+    const actual=typeof t?.cwd==='string'&&path.isAbsolute(t.cwd)?fs.realpathSync(t.cwd):null;
+    const archived=typeof t?.path==='string'&&t.path.split(/[\\/]/).includes('archived_sessions');
+    if(!actual||t.id?.toLowerCase()!==id||archived||t.ephemeral||bridgePreview(t)||!(sameWorkspace(t,options.workspace)||isAncestor(actual,options.workspace)))throw Error('Thread is not in the project or its parent workspace');
+    return {id,name:t.name??null,workspace:actual,parentWorkspace:!sameWorkspace(t,options.workspace)};
+  });
 }
 export async function discoverThreads(options,{excluded=[]}={}){
   return withReader(options,async request=>(await listThreads(request,options.workspace,{excluded:new Set(excluded.map(x=>x.toLowerCase()))})).map(t=>({id:t.id,name:typeof t.name==='string'?t.name.slice(0,150):null,updatedAt:t.updatedAt??null})));
@@ -142,7 +179,14 @@ export async function readThreadContext(options,{scope,query,excluded=[]}){
   if(!words(query).length&&!/(?:最新|进度|决策|方案|结论|状态|recent|progress|decision|status|plan)/i.test(query))return {status:'no_match',excerpts:[]};
   try{
     return await withReader(options,async request=>{
-      const visible=await listThreads(request,options.workspace,{approved:ids??undefined,excluded:excludedSet});
+      const mapped=scope.mode==='workspace'?{}:scope.threadWorkspaces??{};
+      const ordinaryIds=ids?.filter(id=>!Object.hasOwn(mapped,id));
+      const visible=ordinaryIds?.length===0?[]:await listThreads(request,options.workspace,{approved:ordinaryIds??undefined,excluded:excludedSet});
+      for(const id of ids??[]){
+        const parent=mapped[id];
+        if(!parent||!isAncestor(parent,options.workspace))continue;
+        try{const t=await explicitThread(request,id,parent,excludedSet);if(t)visible.push(t)}catch{}
+      }
       const selected=relevantThreads(visible,query),found=[];
       for(const t of selected){
         // Bounded history; no thread/start, thread/resume, turn/start or mutation.

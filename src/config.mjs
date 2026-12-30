@@ -21,7 +21,7 @@ export function loadConfig(file='bridge.config.json', env=process.env, root=proj
     if(p.remoteUpdates!==undefined&&typeof p.remoteUpdates!=='boolean')throw Error('Invalid remoteUpdates');
     const allowed=p.allowedUserOpenIds??[];
     if (!Array.isArray(allowed)||allowed.some(x=>!isId(x,'ou'))) throw Error('Invalid allowedUserOpenIds');
-    return {...p,remoteUpdates:p.remoteUpdates!==false,threadContext:normalizeThreadContext(p.threadContext,c.runtime),workspace:fs.realpathSync(p.workspace),allowedUserOpenIds:allowed,maxTurnsPerTopic:Math.min(50,Math.max(1,p.maxTurnsPerTopic??20)),maxHandoffsPerTopic:Math.min(8,Math.max(0,p.maxHandoffsPerTopic??3))};
+    return {...p,remoteUpdates:p.remoteUpdates!==false,threadContext:normalizeThreadContext(p.threadContext,c.runtime,p.workspace),workspace:fs.realpathSync(p.workspace),allowedUserOpenIds:allowed,maxTurnsPerTopic:Math.min(50,Math.max(1,p.maxTurnsPerTopic??20)),maxHandoffsPerTopic:Math.min(8,Math.max(0,p.maxHandoffsPerTopic??3))};
   });
   c.stateDir=statePath(c.stateDir??'.state',root);
   c.runtime.timeoutSeconds=Math.min(900,Math.max(10,c.runtime.timeoutSeconds??180));

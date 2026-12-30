@@ -109,6 +109,8 @@ async function main(){
     const state=fs.existsSync(stateFile)?JSON.parse(fs.readFileSync(stateFile,'utf8')):{};
     const excluded=[...Object.values(state.projectSessions??{}),...(state.retiredContextSessions??[]),...Object.values(state.topics??{}).map(t=>t.sessionId)].filter(Boolean);
     const rt=makeRuntime(config,config.stateDir);
+    const explicit=flags.find(x=>x.startsWith('--thread='))?.slice(9);
+    if(explicit){console.log(JSON.stringify(await rt.inspectThread(project.workspace,explicit,excluded),null,2));return}
     const threads=await rt.discoverThreads(project.workspace,excluded);
     console.log(JSON.stringify({project:project.name,threads:threads.map(t=>({...t,approved:project.threadContext.enabled&&(project.threadContext.mode==='workspace'||project.threadContext.threadIds.includes(t.id.toLowerCase()))}))},null,2));
     return;

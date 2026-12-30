@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {projectRoot,confinedPath} from '../src/project-path.mjs';
-import {normalizeThreadContext,readThreadContext,discoverThreads,rejectTranscriptCopy,reconcileContextScopes} from '../src/thread-context.mjs';
+import {normalizeThreadContext,readThreadContext,discoverThreads,inspectSelectedThread,rejectTranscriptCopy,reconcileContextScopes} from '../src/thread-context.mjs';
 import {makeRuntime} from '../src/runtime.mjs';
 
 const root=confinedPath(projectRoot,'.state/test-tmp');fs.mkdirSync(root,{recursive:true,mode:0o700});
@@ -176,4 +176,49 @@ test('upgrading legacy selected scope preserves its worker; switching to whole w
  assert.equal(state.projectSessions.a,worker);
  reconcileContextScopes(state,[{chatId:'a',threadContext:{enabled:true,mode:'workspace',threadIds:[]}}]);
  assert.equal(state.projectSessions.a,undefined);assert(state.retiredContextSessions.includes(worker));
+});
+
+function parentFixture(t){
+ const dir=fs.mkdtempSync(path.join(root,'parent-context-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const parent=path.join(dir,'workspace'),workspace=path.join(parent,'project'),sibling=path.join(parent,'sibling'),command=path.join(dir,'codex'),log=path.join(dir,'rpc.jsonl');
+ fs.mkdirSync(workspace,{recursive:true});fs.mkdirSync(sibling);
+ fs.writeFileSync(command,`#!/usr/bin/env node
+import fs from 'node:fs';import {createInterface} from 'node:readline';
+for await(const line of createInterface({input:process.stdin})){
+ const r=JSON.parse(line);fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(r)+'\\n');if(r.id===undefined)continue;
+ let result;
+ if(r.method==='initialize')result={};
+ else if(r.method==='thread/list'){
+   if(r.params.cwd===${JSON.stringify(parent)}&&!r.params.includedThreadIds)process.exit(5);
+   result={data:[]}; // legacy not indexed
+ }else if(r.method==='thread/read'){
+   if(r.params.includeTurns!==false)process.exit(6);
+   result={thread:{id:r.params.threadId,cwd:r.params.threadId===${JSON.stringify(id)}?${JSON.stringify(parent)}:${JSON.stringify(sibling)},name:'Parent thread'}};
+ }else if(r.method==='thread/turns/list'){
+   if(r.params.threadId!==${JSON.stringify(id)})process.exit(7);
+   result={data:[{status:'completed',items:[{type:'agentMessage',text:'Invoice parent thread approved.'}]}]};
+ }else process.exit(8);
+ console.log(JSON.stringify({id:r.id,result}));
+}`,{mode:0o700});
+ return {command,env:process.env,workspace,parent,sibling,logDir:dir,log};
+}
+test('explicit parent bindings require selected IDs, exact real ancestor and separate approval',t=>{
+ const o=parentFixture(t);
+ const v={enabled:true,mode:'selected',threadIds:[id],threadWorkspaces:{[id]:o.parent}};
+ assert.deepEqual(normalizeThreadContext(v,{type:'codex'},o.workspace).threadWorkspaces,{[id]:fs.realpathSync(o.parent)});
+ for(const broken of [{...v,mode:'workspace',threadIds:[]},{...v,threadWorkspaces:{[outside]:o.parent}},{...v,threadWorkspaces:{[id]:o.sibling}},{...v,threadWorkspaces:{[id]:o.workspace}}])assert.throws(()=>normalizeThreadContext(broken,{type:'codex'},o.workspace));
+});
+test('explicit parent-scoped ID reads only chosen metadata and turns, never sibling or entire parent',async t=>{
+ const o=parentFixture(t),v={enabled:true,mode:'selected',threadIds:[id,outside],threadWorkspaces:{[id]:o.parent,[outside]:o.parent}};
+ const context=await readThreadContext(o,{scope:normalizeThreadContext(v,{type:'codex'},o.workspace),query:'Invoice parent'});
+ assert(context.excerpts.some(x=>x.threadId===id));assert(!context.excerpts.some(x=>x.threadId===outside));
+ const log=fs.readFileSync(o.log,'utf8').trim().split('\n').map(JSON.parse);
+ assert(log.filter(x=>x.method==='thread/list').every(x=>x.params.includedThreadIds?.length===1));
+ assert.deepEqual(log.filter(x=>x.method==='thread/turns/list').map(x=>x.params.threadId),[id]);
+});
+test('local explicit thread inspection validates parent but does not read its conversation',async t=>{
+ const o=parentFixture(t);
+ const info=await inspectSelectedThread(o,id);assert.equal(info.workspace,fs.realpathSync(o.parent));assert(info.parentWorkspace);
+ await assert.rejects(inspectSelectedThread(o,outside));
+ assert(!fs.readFileSync(o.log,'utf8').includes('thread/turns/list'));
 });

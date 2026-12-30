@@ -3,7 +3,7 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {confinedPath} from './project-path.mjs';
 import {validateArtifacts} from './artifacts.mjs';
-import {readThreadContext,rejectTranscriptCopy,discoverThreads} from './thread-context.mjs';
+import {readThreadContext,rejectTranscriptCopy,discoverThreads,inspectSelectedThread} from './thread-context.mjs';
 const schema={type:'object',additionalProperties:false,required:['kind','text','target','artifacts'],properties:{kind:{type:'string',enum:['answer','ask_human','ask_agent']},text:{type:'string'},target:{type:'string'},artifacts:{type:'array',items:{type:'object',additionalProperties:false,required:['name','encoding','content'],properties:{name:{type:'string'},encoding:{type:'string',enum:['utf8','base64']},content:{type:'string'}}}}}};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function validateResult(r) {
@@ -50,6 +50,9 @@ export function makeRuntime(config,stateDir) {
     return {type:'codex',home,tmp,env,flags,async discoverThreads(workspace,excluded=[]){
       if(isolated)throw Error('Thread discovery requires existing Codex authentication');
       return discoverThreads(contextOptions(workspace),{excluded});
+    },async inspectThread(workspace,id,excluded=[]){
+      if(isolated)throw Error('Thread discovery requires existing Codex authentication');
+      return inspectSelectedThread(contextOptions(workspace),id,{excluded});
     },async run(ctx,{signal,onSession}={}){
       if(ctx.sessionId&&!uuid.test(ctx.sessionId))throw Error('Invalid bridge-owned session id');
       const args=[...flags,'--sandbox','read-only','--ask-for-approval','never','exec',...(ctx.sessionId?['resume']:[]),'--json','--skip-git-repo-check','--output-schema',schemaPath,...(ctx.sessionId?[ctx.sessionId]:[]),'-'];
