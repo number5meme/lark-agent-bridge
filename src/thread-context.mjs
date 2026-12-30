@@ -4,15 +4,20 @@ import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const MAX_THREADS=5, MAX_TURNS=8, MAX_EXCERPTS=6, MAX_CHARS=1200;
+const API_ID_BATCH=100, PAGE_SIZE=100, MAX_READ_THREADS=12, MAX_TURNS=8, MAX_EXCERPTS=6, MAX_CHARS=1200;
 const sensitive=/(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-[\w-]{16,}|gh[pousr]_[\w-]{16,}|AKIA[A-Z0-9]{16}|xox[baprs]-[\w-]+|Bearer\s+\S+)|(?:api[_ -]?key|app[_ -]?secret|access[_ -]?token|password|密钥|密码|令牌)\s*[:=：]\s*\S+)/i;
+function canonicalScope(value){
+  if(!value?.enabled)return {enabled:false,threadIds:[]};
+  return value.mode==='workspace'?{enabled:true,mode:'workspace',threadIds:[]}:{enabled:true,mode:'selected',threadIds:[...value.threadIds].map(x=>x.toLowerCase()).sort()};
+}
 export function normalizeThreadContext(value,runtime) {
-  if(value===undefined)return {enabled:false,threadIds:[]};
-  if(!value||typeof value!=='object'||Array.isArray(value)||typeof value.enabled!=='boolean'||!Array.isArray(value.threadIds)||value.threadIds.length>MAX_THREADS||value.threadIds.some(x=>typeof x!=='string'||!uuid.test(x))||new Set(value.threadIds.map(x=>x.toLowerCase())).size!==value.threadIds.length)
+  if(value===undefined)return canonicalScope();
+  const mode=value?.mode??'selected',ids=value?.threadIds??(mode==='workspace'?[]:null);
+  if(!value||typeof value!=='object'||Array.isArray(value)||typeof value.enabled!=='boolean'||!['selected','workspace'].includes(mode)||!Array.isArray(ids)||ids.some(x=>typeof x!=='string'||!uuid.test(x))||new Set(ids.map(x=>x.toLowerCase())).size!==ids.length||mode==='workspace'&&ids.length)
     throw Error('Invalid project threadContext');
-  if(value.enabled&&(runtime.type!=='codex'||runtime.authMode==='isolated'||!value.threadIds.length))
-    throw Error('Thread context requires existing Codex authentication and approved thread IDs');
-  return {enabled:value.enabled,threadIds:value.enabled?value.threadIds.map(x=>x.toLowerCase()).sort():[]};
+  if(value.enabled&&(runtime.type!=='codex'||runtime.authMode==='isolated'||mode==='selected'&&!ids.length))
+    throw Error('Thread context requires existing Codex authentication and an explicit authorized scope');
+  return canonicalScope({enabled:value.enabled,mode,threadIds:ids});
 }
 function sameWorkspace(thread,workspace) {
   try{return typeof thread.cwd==='string'&&path.isAbsolute(thread.cwd)&&fs.realpathSync(thread.cwd)===fs.realpathSync(workspace)}catch{return false}
@@ -54,13 +59,38 @@ async function withReader({command,env,workspace,logDir,signal},fn) {
     const kill=setTimeout(()=>{if(cp.exitCode===null)cp.kill('SIGKILL')},500);kill.unref();
   }
 }
-const eligible=(t,workspace,excluded)=>typeof t?.id==='string'&&uuid.test(t.id)&&!excluded.has(t.id.toLowerCase())&&!t.ephemeral&&sameWorkspace(t,workspace);
+const bridgePreview=t=>typeof t.preview==='string'&&/^You are the .{1,300} collaboration agent for .{1,300}\. Answer only questions within this project\./s.test(t.preview);
+const eligible=(t,workspace,excluded)=>typeof t?.id==='string'&&uuid.test(t.id)&&!excluded.has(t.id.toLowerCase())&&!t.ephemeral&&!bridgePreview(t)&&sameWorkspace(t,workspace);
 async function listThreads(request,workspace,{approved,excluded=new Set()}={}){
-  // Server-side authorization filters AND independent response validation.
-  const params={cwd:workspace,currentAccountOnly:true,archived:false,limit:approved?MAX_THREADS:50,sortKey:'updated_at',sortDirection:'desc',...(approved?{includedThreadIds:approved}:{})};
-  const result=await request('thread/list',params);
-  if(!Array.isArray(result?.data))throw Error('Invalid thread list');
-  return result.data.filter(t=>eligible(t,workspace,excluded)&&(!approved||approved.includes(t.id.toLowerCase())));
+  // Both the API and our own response validation enforce the workspace and scope.
+  // The API accepts at most 100 IDs per request, NOT per authorization.
+  const batches=approved?Array.from({length:Math.ceil(approved.length/API_ID_BATCH)},(_,i)=>approved.slice(i*API_ID_BATCH,(i+1)*API_ID_BATCH)):[null];
+  const results=new Map();
+  for(const batch of batches){
+    const allowed=batch?new Set(batch):null,seenCursors=new Set();
+    let cursor;
+    do{
+      const params={cwd:workspace,currentAccountOnly:true,archived:false,limit:PAGE_SIZE,sortKey:'updated_at',sortDirection:'desc',...(batch?{includedThreadIds:batch}:{}),...(cursor?{cursor}:{})};
+      const result=await request('thread/list',params);
+      if(!Array.isArray(result?.data))throw Error('Invalid thread list');
+      for(const t of result.data){
+        if(eligible(t,workspace,excluded)&&(!allowed||allowed.has(t.id.toLowerCase())))results.set(t.id.toLowerCase(),t);
+      }
+      cursor=result.nextCursor??null;
+      if(cursor!==null&&(typeof cursor!=='string'||!cursor||seenCursors.has(cursor)))throw Error('Invalid thread pagination');
+      if(cursor)seenCursors.add(cursor);
+    }while(cursor);
+  }
+  // Some Codex builds omit legacy, not-yet-indexed sessions from the ID-filtered
+  // metadata endpoint. Discover the exact-workspace metadata, retain ONLY the
+  // owner's explicit IDs, and never read turns of other threads.
+  if(approved&&approved.some(id=>!results.has(id))){
+    const approvedSet=new Set(approved);
+    for(const t of await listThreads(request,workspace,{excluded})){
+      if(approvedSet.has(t.id.toLowerCase()))results.set(t.id.toLowerCase(),t);
+    }
+  }
+  return [...results.values()].sort((a,b)=>(b.updatedAt??0)-(a.updatedAt??0));
 }
 export async function discoverThreads(options,{excluded=[]}={}){
   return withReader(options,async request=>(await listThreads(request,options.workspace,{excluded:new Set(excluded.map(x=>x.toLowerCase()))})).map(t=>({id:t.id,name:typeof t.name==='string'?t.name.slice(0,150):null,updatedAt:t.updatedAt??null})));
@@ -94,16 +124,27 @@ function excerpts(turns,id,query){
   }
   return candidates;
 }
+function relevantThreads(threads,query){
+  const terms=words(query);
+  // Rank across the entire authorized metadata set, not just the newest page.
+  // Read a bounded number of recent histories, favoring name/preview matches.
+  const ranked=threads.map(t=>{
+    const name=String(t.name??'').toLowerCase(),preview=String(t.preview??'').toLowerCase();
+    return {t,score:terms.reduce((sum,w)=>sum+(name.includes(w)?3:0)+(preview.includes(w)?1:0),0)};
+  }).sort((a,b)=>b.score-a.score||(b.t.updatedAt??0)-(a.t.updatedAt??0));
+  return ranked.slice(0,MAX_READ_THREADS).map(x=>x.t);
+}
 export async function readThreadContext(options,{scope,query,excluded=[]}){
   if(!scope?.enabled)return {status:'disabled',excerpts:[]};
-  const ids=scope.threadIds.filter(id=>!excluded.some(x=>x.toLowerCase()===id));
-  if(!ids.length)return {status:'no_match',excerpts:[]};
+  const excludedSet=new Set(excluded.map(x=>x.toLowerCase()));
+  const ids=scope.mode==='workspace'?null:scope.threadIds.filter(id=>!excludedSet.has(id));
+  if(ids&&!ids.length)return {status:'no_match',excerpts:[]};
   if(!words(query).length&&!/(?:最新|进度|决策|方案|结论|状态|recent|progress|decision|status|plan)/i.test(query))return {status:'no_match',excerpts:[]};
   try{
     return await withReader(options,async request=>{
-      const visible=await listThreads(request,options.workspace,{approved:ids,excluded:new Set(excluded.map(x=>x.toLowerCase()))});
-      const found=[];
-      for(const t of visible){
+      const visible=await listThreads(request,options.workspace,{approved:ids??undefined,excluded:excludedSet});
+      const selected=relevantThreads(visible,query),found=[];
+      for(const t of selected){
         // Bounded history; no thread/start, thread/resume, turn/start or mutation.
         const page=await request('thread/turns/list',{threadId:t.id,limit:MAX_TURNS,sortDirection:'desc',itemsView:'summary'});
         if(!Array.isArray(page?.data))throw Error('Invalid thread turns');
@@ -111,7 +152,8 @@ export async function readThreadContext(options,{scope,query,excluded=[]}){
       }
       found.sort((a,b)=>b.score-a.score||(b.completedAt??0)-(a.completedAt??0));
       const relevant=found.some(x=>x.score>0)?found.filter(x=>x.score>0):found.slice(0,2);
-      return {status:visible.length<ids.length?(relevant.length?'partial':'unavailable'):(relevant.length?'available':'no_match'),excerpts:relevant.slice(0,MAX_EXCERPTS).map(({score,...x})=>x)};
+      const limited=selected.length<visible.length||ids&&visible.length<ids.length;
+      return {status:limited?(relevant.length?'partial':'limited'):(relevant.length?'available':'no_match'),excerpts:relevant.slice(0,MAX_EXCERPTS).map(({score,...x})=>x)};
     });
   }catch{return {status:'unavailable',excerpts:[]}}
 }
@@ -134,8 +176,9 @@ export function rejectTranscriptCopy(result,context){
 export function reconcileContextScopes(state,projects){
   state.threadContextScopes??={};state.retiredContextSessions??=[];
   for(const project of projects){
-    const next=JSON.stringify(project.threadContext??{enabled:false,threadIds:[]});
-    const old=state.threadContextScopes[project.chatId]??JSON.stringify({enabled:false,threadIds:[]});
+    const next=JSON.stringify(canonicalScope(project.threadContext));
+    const saved=state.threadContextScopes[project.chatId];
+    let old;try{old=JSON.stringify(canonicalScope(saved?JSON.parse(saved):undefined))}catch{old='invalid'}
     if(next!==old){
       const ids=[state.projectSessions?.[project.chatId],...Object.values(state.topics??{}).filter(t=>t.chatId===project.chatId).map(t=>t.sessionId)].filter(Boolean);
       state.retiredContextSessions=[...new Set([...state.retiredContextSessions,...ids])];

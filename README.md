@@ -106,20 +106,31 @@ Names must match the Lark group roster exactly; duplicate names are rejected ins
 
 ### Optional context from other project threads (Codex)
 
-Disabled by default. With the owner’s separate approval, a trusted group can use decisions and progress from **selected** existing Codex development threads in its exact configured workspace. This never resumes, edits, forks or sends messages to those threads. It uses the existing Codex login and an ephemeral local App Server over stdio (metadata and read-only history RPCs only); no extra login, installation or persistent receiver is required.
+Disabled by default. With the owner's separate approval, a trusted group can use decisions and progress from **all** eligible Codex development threads in its exact configured workspace, or **only explicitly selected threads** (no authorization count limit). This never resumes, edits, forks or sends messages to those threads. It uses the existing Codex login and an ephemeral local App Server over stdio (metadata and read-only history RPCs only); no extra login, installation or persistent receiver is required.
 
-From the local Agent, ask to enable project-thread context. First show the owner the group and discover eligible thread metadata locally with `npm run threads -- --chat=oc_...` (one configured group does not require the flag). Use thread names so the owner can select up to five; never ask them to manually find UUIDs or paste transcripts. After explicit approval for the named threads and that group, set the project's private configuration:
+From the local Agent, ask to enable project-thread context. Show the owner the exact group and workspace, and ask whether to authorize the entire workspace (including future eligible non-archived threads) or selected threads only. For selected mode, discover eligible thread metadata via `npm run threads -- --chat=oc_...` (one configured group does not require the flag) and use thread names to select any number; never ask for UUIDs or pasted transcripts. After explicit approval, set ONE of these private project configurations:
 
 ```json
 "threadContext": {
   "enabled": true,
-  "threadIds": ["<approved native Codex thread UUID>"]
+  "mode": "selected",
+  "threadIds": ["<approved native Codex thread UUID>", "<another approved UUID>"]
 }
 ```
 
-Stop/restart the existing Bot to apply changes. Do not change the user's default auth mode; isolated Codex homes and generic adapters do not currently support this reader. The list is filtered to the current account and exact workspace (not sibling/parent directories), with independent workspace and thread-ID checks and exclusion of Bridge-owned sessions. A remote Lark message cannot add IDs or configure this scope.
+Or, for whole-workspace permission (explicit opt-in, not a default):
 
-For each authorized request, relevant text is retrieved from up to eight recent completed turns per approved thread, at most six excerpts of 1,200 characters; only visible text messages, never tool output, attachments or reasoning. The local worker receives bounded untrusted evidence and answers using a project-specific paraphrase, not raw transcripts, IDs or titles. A copy/secret-pattern guard catches obvious leaks, not every possible disclosure. Native worker history may retain these excerpts, as normal prompts do. Changing or disabling the scope retires that group’s old Bridge-created session and starts a fresh one on its next request, preserving queue, credentials and development threads; previously shared information/history cannot be retracted. Access failures fall back to ordinary workspace-only collaboration and must not be represented as a successful thread lookup. No background scanning or cross-project access is authorized.
+```json
+"threadContext": {
+  "enabled": true,
+  "mode": "workspace",
+  "threadIds": []
+}
+```
+
+An existing enabled configuration without `mode` remains selected-only, never broadens to workspace access. Stop/restart the existing Bot to apply changes. Do not change the user's default auth mode; isolated Codex homes and generic adapters do not currently support this reader. The list is filtered to the current account and exact workspace (not sibling/parent directories), with independent workspace/ID checks and exclusion of known Bridge-owned sessions and recognizable Bridge-generated threads. A remote Lark message cannot add IDs or configure this scope.
+
+For each authorized request, the reader paginates authorized metadata (selected IDs are batched to fit the API's 100-ID request limit; missing legacy index entries fall back to exact-workspace metadata discovery, retaining only approved IDs), ranks titles/first-message previews and recency, then reads up to 12 relevant threads, eight recent completed turns per thread and at most six excerpts of 1,200 characters. This is a retrieval budget, not an authorization cap; it does not exhaustively search every conversation or every historical turn. Only visible text messages are included, never tool output, attachments or reasoning. The local worker receives bounded untrusted evidence and answers using a project-specific paraphrase, not raw transcripts, IDs or titles. A copy/secret-pattern guard catches obvious leaks, not every possible disclosure. Native worker history may retain these excerpts, as normal prompts do. Changing or disabling the scope retires that group's old Bridge-created session and starts a fresh one on its next request, preserving queue, credentials and development threads; previously shared information/history cannot be retracted. Access failures fall back to ordinary workspace-only collaboration and must not be represented as a successful thread lookup. No background scanning or cross-project access is authorized.
 
 ## Runtime adapters
 

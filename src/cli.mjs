@@ -109,7 +109,7 @@ async function main(){
     const excluded=[...Object.values(state.projectSessions??{}),...(state.retiredContextSessions??[]),...Object.values(state.topics??{}).map(t=>t.sessionId)].filter(Boolean);
     const rt=makeRuntime(config,config.stateDir);
     const threads=await rt.discoverThreads(project.workspace,excluded);
-    console.log(JSON.stringify({project:project.name,threads:threads.map(t=>({...t,approved:project.threadContext.threadIds.includes(t.id.toLowerCase())}))},null,2));
+    console.log(JSON.stringify({project:project.name,threads:threads.map(t=>({...t,approved:project.threadContext.enabled&&(project.threadContext.mode==='workspace'||project.threadContext.threadIds.includes(t.id.toLowerCase()))}))},null,2));
     return;
   }
   if(cmd==='login'){

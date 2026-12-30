@@ -67,10 +67,10 @@ test('list verifies exact workspace, allowlist and bridge session exclusions; no
  const json=JSON.stringify(result);
  for(const forbidden of ['TOOL_PRIVATE','REASONING_PRIVATE','IMAGE_PRIVATE','EXAMPLE_SECRET','DRAFT_PRIVATE','COMMENTARY_PRIVATE',outside,worker,unapproved])assert(!json.includes(forbidden));
  const calls=fs.readFileSync(o.log,'utf8').trim().split('\n').map(JSON.parse);
- assert.deepEqual(calls.map(x=>x.method),['initialize','initialized','thread/list','thread/turns/list']);
+ assert.deepEqual(calls.map(x=>x.method),['initialize','initialized','thread/list','thread/list','thread/turns/list']);
  assert.equal(calls[2].params.cwd,o.workspace);assert.equal(calls[2].params.currentAccountOnly,true);
  assert.deepEqual(calls[2].params.includedThreadIds,[id,outside]);
- assert.equal(calls[3].params.threadId,id);assert.equal(calls[3].params.itemsView,'summary');
+ assert.equal(calls[4].params.threadId,id);assert.equal(calls[4].params.itemsView,'summary');
 });
 test('local discovery exposes names/IDs only, never requests turns',async t=>{
  const o=fixture(t);
@@ -104,4 +104,76 @@ test('context revocation retires only the affected worker session and preserves 
  reconcileContextScopes(state,[{chatId:'a',threadContext:{enabled:false,threadIds:[]}},{chatId:'b'}]);
  assert.equal(state.projectSessions.a,undefined);assert.equal(state.projectSessions.b,unapproved);
  assert.equal(state.topics.a.sessionId,null);assert.deepEqual(state.retiredContextSessions,[worker]);assert.equal(state.topics.a.pending.question,'ok');assert.equal(state.jobs.j.status,'queued');
+});
+
+const identifier=n=>'01234567-1234-7123-8123-'+n.toString(16).padStart(12,'0');
+function manyThreads(t){
+ const dir=fs.mkdtempSync(path.join(root,'many-context-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const workspace=path.join(dir,'project'),other=path.join(dir,'other'),command=path.join(dir,'codex'),log=path.join(dir,'rpc.jsonl');
+ fs.mkdirSync(workspace);fs.mkdirSync(other);
+ const threads=Array.from({length:137},(_,i)=>({id:identifier(i+1),name:i===0?'Invoice reconciliation legacy':'General development',preview:i===0?'Invoice reconciliation decision':'Notes',cwd:workspace,updatedAt:i}));
+ // Response may be stale or ignore filters. Reject these independent of the server.
+ const bad=[{id:identifier(900),cwd:other,name:'Invoice',updatedAt:9999},{id:identifier(901),cwd:workspace,ephemeral:true,name:'Invoice',updatedAt:9999},{id:identifier(902),cwd:workspace,preview:'You are the Backend collaboration agent for Project. Answer only questions within this project.',name:'Invoice',updatedAt:9999}];
+ const rows=[...bad,...threads].sort((a,b)=>b.updatedAt-a.updatedAt);
+ fs.writeFileSync(command,`#!/usr/bin/env node
+import fs from 'node:fs';
+import {createInterface} from 'node:readline';
+const rows=${JSON.stringify(rows)};
+for await(const line of createInterface({input:process.stdin})){
+ const r=JSON.parse(line);fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(r)+'\\n');
+ if(r.id===undefined)continue;
+ let result;
+ if(r.method==='initialize')result={};
+ else if(r.method==='thread/list'){
+   if(r.params.includedThreadIds?.length>100)process.exit(7);
+   const filtered=rows.filter(t=>!r.params.includedThreadIds||r.params.includedThreadIds.includes(t.id));
+   const start=Number(r.params.cursor??0),page=filtered.slice(start,start+50);
+   result={data:page,nextCursor:start+page.length<filtered.length?String(start+page.length):null};
+ }else if(r.method==='thread/turns/list'){
+   const thread=rows.find(x=>x.id===r.params.threadId);
+   if(!thread||thread.ephemeral||thread.cwd!==${JSON.stringify(workspace)}||thread.preview.startsWith('You are the'))process.exit(8);
+   result={data:[{status:'completed',completedAt:thread.updatedAt,items:[{type:'agentMessage',text:thread.id===${JSON.stringify(identifier(1))}?'Invoice reconciliation approved for legacy records.':'General engineering notes.'}]}]};
+ }else process.exit(9);
+ console.log(JSON.stringify({id:r.id,result}));
+}`,{mode:0o700});
+ return {command,env:process.env,workspace,logDir:dir,log,threads};
+}
+test('both modes explicit; selected authorization is unlimited, legacy scope remains selected',()=>{
+ const ids=Array.from({length:237},(_,i)=>identifier(i+1));
+ assert.deepEqual(normalizeThreadContext({enabled:true,mode:'workspace'},{type:'codex'}),{enabled:true,mode:'workspace',threadIds:[]});
+ assert.equal(normalizeThreadContext({enabled:true,threadIds:ids},{type:'codex'}).threadIds.length,237);
+ assert.equal(normalizeThreadContext({enabled:true,threadIds:ids},{type:'codex'}).mode,'selected');
+ assert.throws(()=>normalizeThreadContext({enabled:true,mode:'workspace',threadIds:[id]},{type:'codex'}));
+ assert.throws(()=>normalizeThreadContext({enabled:true,mode:'workspace'},{type:'command'}));
+ assert.throws(()=>normalizeThreadContext({enabled:true,mode:'all',threadIds:[]},{type:'codex'}));
+});
+test('whole workspace paginates all metadata, excludes wrong workspace/ephemeral/Bridge, reads bounded relevant older thread',async t=>{
+ const o=manyThreads(t);
+ const all=await discoverThreads(o,{excluded:[identifier(137)]});
+ assert.equal(all.length,136);
+ assert(all.some(x=>x.id===identifier(1)));assert(!all.some(x=>x.id===identifier(900)));
+ fs.writeFileSync(o.log,'');
+ const context=await readThreadContext(o,{scope:{enabled:true,mode:'workspace',threadIds:[]},query:'Invoice reconciliation',excluded:[identifier(137)]});
+ assert.equal(context.status,'partial');assert(context.excerpts.some(x=>x.threadId===identifier(1)));
+ const calls=fs.readFileSync(o.log,'utf8').trim().split('\n').map(JSON.parse),lists=calls.filter(x=>x.method==='thread/list'),reads=calls.filter(x=>x.method==='thread/turns/list');
+ assert.equal(lists.length,3);assert(lists.every(x=>!('includedThreadIds' in x.params)&&x.params.cwd===o.workspace&&x.params.currentAccountOnly));
+ assert(reads.length<=12);assert.equal(reads[0].params.threadId,identifier(1));assert(!reads.some(x=>x.params.threadId===identifier(137)));
+});
+test('over 100 approved IDs are batched and paginated without dropping older approved matches',async t=>{
+ const o=manyThreads(t);
+ const ids=o.threads.map(x=>x.id).reverse();
+ const context=await readThreadContext(o,{scope:{enabled:true,mode:'selected',threadIds:ids},query:'Invoice reconciliation'});
+ assert(context.excerpts.some(x=>x.threadId===identifier(1)));
+ const calls=fs.readFileSync(o.log,'utf8').trim().split('\n').map(JSON.parse),lists=calls.filter(x=>x.method==='thread/list'),reads=calls.filter(x=>x.method==='thread/turns/list');
+ assert(lists.every(x=>x.params.includedThreadIds.length<=100));
+ assert.equal(new Set(lists.flatMap(x=>x.params.includedThreadIds)).size,137);
+ assert.equal(lists.length,3);assert(reads.length<=12);
+ assert(reads.some(x=>x.params.threadId===identifier(1)));
+});
+test('upgrading legacy selected scope preserves its worker; switching to whole workspace retires it',()=>{
+ const state={projectSessions:{a:worker},topics:{a:{chatId:'a',sessionId:worker}},threadContextScopes:{a:JSON.stringify({enabled:true,threadIds:[id]})}};
+ reconcileContextScopes(state,[{chatId:'a',threadContext:{enabled:true,mode:'selected',threadIds:[id]}}]);
+ assert.equal(state.projectSessions.a,worker);
+ reconcileContextScopes(state,[{chatId:'a',threadContext:{enabled:true,mode:'workspace',threadIds:[]}}]);
+ assert.equal(state.projectSessions.a,undefined);assert(state.retiredContextSessions.includes(worker));
 });

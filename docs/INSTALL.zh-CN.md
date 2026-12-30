@@ -62,7 +62,7 @@ npm run discover -- --chat=oc_...
 - 只有明确需要独立配置及凭证时，才设 `runtime.authMode: "isolated"`。Codex 此时通过 `node src/cli.mjs login` 认证项目内专用目录；旧版已有协作状态须保留原隔离模式或使用新的状态目录，不能混用会话。
 - 仔细阅读 [安全边界](../README.md#security-boundary)。仅对可信群和授权项目启用读权限；严格隔离需专用账户或沙箱，只挂载授权工作区。由用户确认后才设 `acknowledgeReadScope` 为 true。
 
-**可选：同工作区的其他 Codex 线程上下文。** 默认关闭；不要强制用户设置。用户在本地 Agent 对话中明确提出开启时，先说明哪些项目讨论可以向指定可信群提供业务摘要，再运行 `npm run threads -- --chat=oc_...`（仅一个配置群时可省略参数）在本地发现同工作区线程，以名称让用户授权最多 5 个，Agent 自行填写 UUID；不让用户查 ID 或粘贴聊天记录。仅在确认具体群与线程后，把项目的 `threadContext` 设置成 `{"enabled":true,"threadIds":["已授权线程 UUID"]}`，停止并重启 Bot 检查状态。只读取相关的近期已完成对话，不接续、不修改主开发线程，不转发原始聊天记录、工具输出、附件或推理；普通协作仍保持只读。配置改变或关闭时会在下一次请求建立新的 Bridge 协作会话（旧历史不删除），凭证、群话题及待处理任务保留。无需新登录或常驻额外服务；当前仅支持复用已有认证的 Codex，其他运行时或隔离模式不假装支持。详细边界见 [README](../README.md#optional-context-from-other-project-threads-codex)。
+**可选：同工作区的其他 Codex 线程上下文。** 默认关闭，不强制设置。用户在本地 Agent 对话中明确提出开启时，先说明可以向哪个指定可信群提供业务摘要，确认项目工作区，然后询问用户选择「整个工作区」（包含今后新增的同工作区非归档线程）或「指定线程」（数量不限）。指定模式运行 `npm run threads -- --chat=oc_...`（仅一个配置群时可省略参数）发现同工作区线程，以名称供用户选择，Agent 自行填写 UUID，不让用户查 ID 或粘贴聊天记录。仅在确认具体群与授权范围后，将项目的 `threadContext` 设为 `{"enabled":true,"mode":"workspace","threadIds":[]}` 或 `{"enabled":true,"mode":"selected","threadIds":["已授权线程 UUID","其他已授权 UUID"]}`，停止并重启 Bot 检查状态。旧版未填 mode 的配置仍为指定模式。按相关性检索，单次读取有上限，不等于遍历所有会话；严格限定真实配置的工作区。只读取相关的近期已完成对话，不接续、不修改主开发线程，不转发原始聊天记录、工具输出、附件或推理；普通协作仍保持只读。配置改变或关闭时会在下一次请求建立新的 Bridge 协作会话（旧历史不删除），凭证、群话题及待处理任务保留。无需新登录或常驻额外服务；当前仅支持复用已有认证的 Codex，其他运行时或隔离模式不假装支持。详细边界见 [README](../README.md#optional-context-from-other-project-threads-codex)。
 
 ### 4. 登记职责
 
